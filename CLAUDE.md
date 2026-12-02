@@ -149,7 +149,11 @@ See `docs/benchmark.md` for full documentation.
 - `fetch.ts` - `fetch_value`, fetch with caching, rate limit detection, ETag
   support; the caller passes `fetch` (required, no global default);
   `deserialize_cache` validates the cache with `@fuzdev/fuz_schema`
-- `path.ts` - path utilities
+- `path.ts` - path utilities: `to_file_path`, `to_file_url` (the `file:` URL
+  `pathToFileURL` writes; `to_file_path(new URL(url))` reads it back), and
+  lexical `posix_*` functions (`normalize`, `join`, `resolve`, `dirname`,
+  `basename`, `extname`, `relative`) that read paths as `node:path`'s `posix`
+  does without importing it, so they load on any runtime and in the browser
 - `log.ts` - hierarchical logging system
 
 - `log.ts` - `Logger` class with hierarchical children, auto-detects level from
