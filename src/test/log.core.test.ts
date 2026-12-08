@@ -1,6 +1,6 @@
 import { describe, test, assert } from 'vitest';
 
-import { Logger, log_level_to_number, log_level_parse } from '#lib/log.ts';
+import { Logger, log_level_to_number, log_level_parse, type LogLevel } from '#lib/log.ts';
 import { create_test_context } from './log_test_helpers.ts';
 
 describe('Logger > Core Functionality', () => {
@@ -138,8 +138,8 @@ describe('Logger > Configuration', () => {
 	test('default log level is used when not specified', () => {
 		const log = new Logger('test');
 
-		// Default level should be set (varies by environment: 'off' in vitest, 'debug' in DEV, 'info' in prod)
-		assert.ok(['off', 'info', 'debug'].includes(log.level));
+		// the process-wide level `vitest_setup.ts` configures
+		assert.equal(log.level, 'off');
 	});
 
 	test('custom level overrides default', () => {
@@ -241,5 +241,22 @@ describe('log_level_parse', () => {
 		assert.throws(() => log_level_parse('verbose'), /Invalid log level/);
 		assert.throws(() => log_level_parse('INFO'), /Invalid log level/);
 		assert.throws(() => log_level_parse('1'), /Invalid log level/);
+	});
+
+	test('throws for prototype keys, and a logger refuses them and empty as its level', () => {
+		for (const key of ['toString', '__proto__', 'constructor', 'hasOwnProperty']) {
+			assert.throws(() => log_level_parse(key), `Invalid log level: '${key}'`);
+		}
+		for (const key of ['toString', '__proto__', 'constructor', 'hasOwnProperty', '']) {
+			assert.throws(
+				() => new Logger('a', { level: key as LogLevel }),
+				`Invalid log level: '${key}'`
+			);
+			const log = new Logger('a', { level: 'warn' });
+			assert.throws(() => {
+				log.level = key as LogLevel;
+			}, `Invalid log level: '${key}'`);
+			assert.strictEqual(log.level, 'warn', 'a refused level keeps the prior one');
+		}
 	});
 });

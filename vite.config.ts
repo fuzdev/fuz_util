@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import adapter from '@sveltejs/adapter-static';
@@ -42,5 +42,6 @@ export default defineConfig({
 			}
 		]
 	},
-	optimizeDeps: { exclude: ['@fuzdev/blake3-wasm'] }
+	optimizeDeps: { exclude: ['@fuzdev/blake3-wasm'] },
+	test: { setupFiles: ['./src/test/vitest_setup.ts'] }
 });

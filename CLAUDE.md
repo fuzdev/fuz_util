@@ -154,10 +154,12 @@ See `docs/benchmark.md` for full documentation.
   lexical `posix_*` functions (`normalize`, `join`, `resolve`, `dirname`,
   `basename`, `extname`, `relative`) that read paths as `node:path`'s `posix`
   does without importing it, so they load on any runtime and in the browser
-- `log.ts` - hierarchical logging system
-
-- `log.ts` - `Logger` class with hierarchical children, auto-detects level from
-  `PUBLIC_LOG_LEVEL` env var
+- `log.ts` - `Logger` class with hierarchical children; reads no `process`,
+  environment, or stream, so unconfigured output is plain at `debug` in dev
+  and `info` otherwise (`esm-env`'s `DEV`). A root sets the process-wide
+  defaults once with `configure_log_from_env` (`PUBLIC_LOG_LEVEL` and colors
+  by `log_colors_detect`), or `configure_log_level` and `configure_log_colors`;
+  a logger's own or an ancestor's `level` or `colors` wins
 
 ### Statistics
 
@@ -197,7 +199,9 @@ See `docs/benchmark.md` for full documentation.
 - `regexp.ts` - regex helpers
 - `url.ts` - URL utilities; `Url` is a `@fuzdev/fuz_schema` schema that checks the
   text with `URL.canParse` and returns it unchanged
-- `print.ts` - formatted output with colors
+- `print.ts` - formatted output with colors: `st` is plain until
+  `configure_print_colors` sets a styler, as `style_text_ansi`, which writes
+  the bytes of Node's `util.styleText` whatever the stream
 
 - `function.ts` - `Thunk<T>` type and `unthunk()` for lazy evaluation
 
@@ -214,14 +218,18 @@ See `docs/benchmark.md` for full documentation.
 
 ## Configuration
 
-**Logger level:** Set `PUBLIC_LOG_LEVEL` environment variable to control logging:
+**Logger level and colors:** `log.ts` reads no environment. A root calls
+`configure_log_from_env` once, which reads `PUBLIC_LOG_LEVEL` and the color
+variables from the record it's passed, so `PUBLIC_LOG_LEVEL` sets the level
+only of a process whose root makes that call:
 
 ```bash
-PUBLIC_LOG_LEVEL=debug gro dev
+PUBLIC_LOG_LEVEL=debug node my_root.ts
 ```
 
-Levels: `off`, `error`, `warn`, `info`, `debug`. Defaults to `info` in
-production, `debug` in development.
+Levels: `off`, `error`, `warn`, `info`, `debug`. Unconfigured, the level is
+`debug` when `esm-env`'s `DEV` is true and `info` otherwise, and colors are off. fuz_util's
+own Vitest setup (`src/test/vitest_setup.ts`) calls `configure_log_level('off')`.
 
 **Timer auto-detection:** `timer_default` from `time.ts` automatically selects:
 

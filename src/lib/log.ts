@@ -1,5 +1,7 @@
 import { DEV } from 'esm-env';
 
+import { style_text_ansi, type StyleText } from './print.ts';
+
 /**
  * Log level hierarchy from least to most verbose.
  * - `'off'`: No logging
@@ -45,67 +47,182 @@ const LOG_LEVEL_VALUES: Record<LogLevel, number> = {
  */
 export const log_level_to_number = (level: LogLevel): number => LOG_LEVEL_VALUES[level];
 
+// throws unless `level` is a `LogLevel`, checked as an own key so a prototype key like
+// `'toString'` is refused
+function assert_log_level(level: string): asserts level is LogLevel {
+	if (!Object.hasOwn(LOG_LEVEL_VALUES, level)) throw new Error(`Invalid log level: '${level}'`);
+}
+
 /**
  * Parses and validates a log level string.
- * @returns the validated log level, or `undefined` if `value` is `undefined`
- * @throws Error if `value` is provided but invalid
+ * @returns the validated log level, or `undefined` if `value` is `undefined` or empty
+ * @throws Error if `value` is non-empty and not a `LogLevel`, a prototype key like `'toString'`
+ *   included
  */
 export const log_level_parse = (value: string | undefined): LogLevel | undefined => {
 	if (!value) return undefined;
-	if (value in LOG_LEVEL_VALUES) return value as LogLevel;
-	throw new Error(`Invalid log level: '${value}'`);
+	assert_log_level(value);
+	return value;
 };
 
-const DEFAULT_LOG_LEVEL: LogLevel =
-	(typeof process === 'undefined' ? undefined : log_level_parse(process.env.PUBLIC_LOG_LEVEL)) ??
-	(typeof process !== 'undefined' && process.env.VITEST ? 'off' : DEV ? 'debug' : 'info');
+// the level of a logger whose parent chain sets none, before a root calls `configure_log_level`
+const DEFAULT_LOG_LEVEL: LogLevel = DEV ? 'debug' : 'info';
 
-// the opening SGR sequence of each color the logger uses, all closed by the default foreground
-const COLOR_OPEN = {
-	gray: '\u001b[90m',
-	magenta: '\u001b[35m',
-	red: '\u001b[31m',
-	yellow: '\u001b[33m'
-} as const;
-const COLOR_CLOSE = '\u001b[39m';
+let configured_level: LogLevel | null = null;
 
-type LogColor = keyof typeof COLOR_OPEN;
-type LogStyle = (format: LogColor, text: string) => string;
+/**
+ * Sets the process-wide default level, for loggers whose parent chain sets no `level`. Without
+ * it the default is `'debug'` in dev and `'info'` otherwise, by `esm-env`'s `DEV`, since `log.ts`
+ * reads no environment: a root that reads `PUBLIC_LOG_LEVEL` passes it here, as
+ * `configure_log_from_env` does, and a Vitest setup file passes `'off'` to keep test output quiet.
+ *
+ * Every logger follows the call, those made before it included, since `level` is resolved on
+ * each log call.
+ *
+ * @param level - the default level, or `null` or `undefined` to return to `DEV`'s
+ * @throws Error if `level` isn't a `LogLevel`
+ */
+export const configure_log_level = (level: LogLevel | null | undefined): void => {
+	if (level == null) {
+		configured_level = null;
+		return;
+	}
+	assert_log_level(level);
+	configured_level = level;
+};
 
-// Identity function for when colors are disabled
-const NO_COLOR_ST: LogStyle = (_, text) => text;
-
-// styles unconditionally, so the logger's `colors` is the only decision
-const COLOR_ST: LogStyle = (format, text) => COLOR_OPEN[format] + text + COLOR_CLOSE;
+// the unstyled form of `style_text_ansi`
+const NO_COLOR_ST: StyleText = (_, text) => text;
 
 // the `FORCE_COLOR` values that turn color on, as in Node's `node:tty`; any other value turns it off
 const FORCE_COLOR_ON = new Set(['', '1', '2', '3', 'true']);
 
-// `isTTY` is typed `boolean` on Node's streams but is `undefined` on a non-terminal one
-const is_terminal = (stream: { isTTY?: boolean } | undefined): boolean => stream?.isTTY === true;
+/**
+ * The environment variables `log_colors_detect` reads, in the order it reads them. A root that
+ * holds a narrowable env handle can pass `env.narrow(LOG_COLORS_ENV_NAMES).get_all()`.
+ */
+export const LOG_COLORS_ENV_NAMES = [
+	'FORCE_COLOR',
+	'NO_COLOR',
+	'NODE_DISABLE_COLORS',
+	'CLAUDECODE',
+	'TERM'
+] as const;
 
 /**
- * Decides colors for a logger whose chain sets no override.
- * Without `process` colors are on.
+ * The environment `log_colors_detect` reads, a variable `undefined` when unset. `process.env` and
+ * a plain record of every variable pass as they are.
  */
-const colors_detect = (log_console: LogConsole): boolean => {
-	if (typeof process === 'undefined') return true;
-	const { env } = process;
-	if (env.FORCE_COLOR !== undefined) return FORCE_COLOR_ON.has(env.FORCE_COLOR);
-	if (env.NO_COLOR || env.NODE_DISABLE_COLORS || env.CLAUDECODE || env.TERM === 'dumb')
+export type LogColorsEnv = Readonly<
+	Partial<Record<(typeof LOG_COLORS_ENV_NAMES)[number], string | undefined>>
+>;
+
+/**
+ * Whether stdout and stderr are terminals, `undefined` counting as no terminal, as Node's `isTTY`
+ * is off one. `log_colors_detect` reads them only when no variable decides, `stdout` first, so a
+ * root can pass getters that create a stream only when asked.
+ */
+export interface LogTerminals {
+	readonly stdout: boolean | undefined;
+	readonly stderr: boolean | undefined;
+}
+
+/**
+ * Decides whether output is colored from the environment and which output streams are
+ * terminals, for a root to pass to `configure_log_colors` and, as `style_text_ansi` or `null`,
+ * to `configure_print_colors`. `configure_log_from_env` decides colors by it.
+ *
+ * In order:
+ * - `FORCE_COLOR` set, even empty: on for `''`, `'1'`, `'2'`, `'3'`, or `'true'`, as in Node,
+ *   otherwise off
+ * - `NO_COLOR`, `NODE_DISABLE_COLORS`, or `CLAUDECODE` set and non-empty, or `TERM` of
+ *   `'dumb'`: off. `CLAUDECODE` marks a Claude Code session, whose output may not render
+ *   ANSI codes.
+ * - otherwise on only when both stdout and stderr are terminals, so output is never colored on
+ *   one stream and plain on the other
+ *
+ * @param env - the variables of `LOG_COLORS_ENV_NAMES`, as `process.env` or an env handle's
+ *   `get_all()`
+ * @param terminals - whether stdout and stderr are terminals, read only when no variable decides,
+ *   `stdout` first and `stderr` only when `stdout` is one
+ * @returns whether to color
+ */
+export const log_colors_detect = (env: LogColorsEnv, terminals: LogTerminals): boolean => {
+	const force_color = env.FORCE_COLOR;
+	if (force_color !== undefined) return FORCE_COLOR_ON.has(force_color);
+	if (env.NO_COLOR || env.NODE_DISABLE_COLORS || env.CLAUDECODE || env.TERM === 'dumb') {
 		return false;
-	// errors and warnings go to stderr, the rest to stdout, so color only when both are terminals
-	return log_console === console && is_terminal(process.stdout) && is_terminal(process.stderr);
+	}
+	return terminals.stdout === true && terminals.stderr === true;
+};
+
+let configured_colors: boolean | null = null;
+
+/**
+ * Sets the process-wide colors default, for loggers whose parent chain sets no `colors`, a custom
+ * `console` included. Without it output is plain, since `log.ts` reads no environment and no
+ * stream: a root decides once, as with `log_colors_detect` or `configure_log_from_env`, and passes
+ * its decision here, and `style_text_ansi` or `null` to `configure_print_colors`.
+ *
+ * Every logger follows the call, those made before it included, since `colors` is resolved on
+ * each log call.
+ *
+ * @param colors - whether to color, or `null` or `undefined` to return to plain output
+ */
+export const configure_log_colors = (colors: boolean | null | undefined): void => {
+	configured_colors = colors ?? null;
+};
+
+/**
+ * The environment `configure_log_from_env` reads: `LogColorsEnv` and `PUBLIC_LOG_LEVEL`.
+ */
+export const LOG_ENV_NAMES = [...LOG_COLORS_ENV_NAMES, 'PUBLIC_LOG_LEVEL'] as const;
+
+/**
+ * The environment `configure_log_from_env` reads, a variable `undefined` when unset.
+ */
+export type LogEnv = Readonly<Partial<Record<(typeof LOG_ENV_NAMES)[number], string | undefined>>>;
+
+/**
+ * Sets the process-wide `Logger` defaults from the environment, the `Logger`'s whole setup in one
+ * call: the level from `PUBLIC_LOG_LEVEL`, unset or empty returning to `DEV`'s, and colors by
+ * `log_colors_detect`. It sets nothing when it throws. `print.ts`'s `st` is configured apart, with
+ * `configure_print_colors`.
+ *
+ * @example
+ * ```ts
+ * // a Node root, its streams read only when no variable decides colors
+ * configure_log_from_env(process.env, {
+ * 	get stdout() {
+ * 		return process.stdout.isTTY;
+ * 	},
+ * 	get stderr() {
+ * 		return process.stderr.isTTY;
+ * 	}
+ * });
+ * ```
+ *
+ * @param env - the variables of `LOG_ENV_NAMES`, as `process.env` or an env handle's `get_all()`
+ * @param terminals - whether stdout and stderr are terminals, as for `log_colors_detect`
+ * @throws Error if `PUBLIC_LOG_LEVEL` is set, non-empty, and isn't a `LogLevel`
+ */
+export const configure_log_from_env = (env: LogEnv, terminals: LogTerminals): void => {
+	const level = log_level_parse(env.PUBLIC_LOG_LEVEL);
+	const colors = log_colors_detect(env, terminals);
+	configure_log_level(level);
+	configure_log_colors(colors);
 };
 
 /**
  * Simple, flexible logger with support for child loggers and automatic context.
  *
  * Features:
- * - Instance-based configuration (no global state)
+ * - Instance-based configuration, over process-wide defaults a root sets once with
+ *   `configure_log_from_env`, or `configure_log_level` and `configure_log_colors`
  * - Child loggers with automatic label concatenation
  * - Parent chain inheritance for level, console, and colors
- * - Colors by default only on a terminal, respecting `FORCE_COLOR`, `NO_COLOR`, `NODE_DISABLE_COLORS`, and `CLAUDECODE` (see `colors`)
+ * - Reads no environment and no stream: unconfigured, output is plain, at `'debug'` in dev and
+ *   `'info'` otherwise
  *
  * @example
  * ```ts
@@ -132,7 +249,7 @@ export class Logger {
 
 	// Lazy cache for formatted prefixes (individually cached and invalidated when colors change)
 	#cached_colors?: boolean;
-	#cached_st?: LogStyle;
+	#cached_st?: StyleText;
 	#cached_error?: string;
 	#cached_warn?: string;
 	#cached_info?: string;
@@ -155,7 +272,7 @@ export class Logger {
 
 		// Set overrides if provided (undefined = inherit from parent)
 		if (options.level !== undefined) {
-			log_level_parse(options.level); // throws if invalid
+			assert_log_level(options.level); // throws if not a `LogLevel`, `''` included
 			this.#level_override = options.level;
 		}
 		if (options.colors !== undefined) {
@@ -167,7 +284,8 @@ export class Logger {
 	}
 
 	/**
-	 * Dynamic getter for level - checks override, then parent, then default.
+	 * Dynamic getter for level - checks override, then parent, then the process-wide default:
+	 * `configure_log_level`'s, else `'debug'` in dev and `'info'` otherwise.
 	 */
 	get level(): LogLevel {
 		if (this.#level_override !== undefined) {
@@ -176,34 +294,30 @@ export class Logger {
 		if (this.parent) {
 			return this.parent.level;
 		}
-		return DEFAULT_LOG_LEVEL;
+		return configured_level ?? DEFAULT_LOG_LEVEL;
 	}
 
 	/**
 	 * Setter for level - creates override.
 	 */
 	set level(value: LogLevel) {
-		log_level_parse(value); // throws if invalid
+		assert_log_level(value); // throws if not a `LogLevel`, `''` included
 		this.#level_override = value;
 	}
 
 	/**
-	 * Dynamic getter for colors - checks override, then parent, then the environment.
-	 * Output is styled exactly when this is `true`, so an override forces colors on or off
-	 * whatever the output stream is.
-	 *
-	 * With no override in the parent chain, the default is decided in order:
-	 * - `FORCE_COLOR` set: on for `''`, `'1'`, `'2'`, `'3'`, or `'true'`, as in Node, otherwise off
-	 * - `NO_COLOR`, `NODE_DISABLE_COLORS`, or `CLAUDECODE` set and non-empty, or `TERM` of
-	 *   `'dumb'`: off. The `CLAUDECODE` check disables colors in Claude Code environments where
-	 *   ANSI color codes may not render correctly in the output.
-	 * - otherwise on only when the logger writes to the global `console` and both stdout and stderr
-	 *   are terminals, so a custom `console` defaults to off
-	 *
-	 * Without `process` the default is on.
+	 * Dynamic getter for colors - checks override, then parent, then the process-wide default:
+	 * `configure_log_colors`'s, else off. Output is styled exactly when this is `true`, so an
+	 * override or a configured value forces colors on or off whatever the output stream is.
 	 */
 	get colors(): boolean {
-		return this.#colors_resolve(this);
+		if (this.#colors_override !== undefined) {
+			return this.#colors_override;
+		}
+		if (this.parent) {
+			return this.parent.colors;
+		}
+		return configured_colors ?? false;
 	}
 
 	/**
@@ -211,19 +325,6 @@ export class Logger {
 	 */
 	set colors(value: boolean) {
 		this.#colors_override = value;
-	}
-
-	/**
-	 * Walks the parent chain for a colors override, deciding the default by `logger`'s console.
-	 */
-	#colors_resolve(logger: Logger): boolean {
-		if (this.#colors_override !== undefined) {
-			return this.#colors_override;
-		}
-		if (this.parent) {
-			return this.parent.#colors_resolve(logger);
-		}
-		return colors_detect(logger.console);
 	}
 
 	/**
@@ -309,7 +410,7 @@ export class Logger {
 		const current_colors = this.colors;
 		if (this.#cached_colors !== current_colors) {
 			this.#cached_colors = current_colors;
-			this.#cached_st = current_colors ? COLOR_ST : NO_COLOR_ST;
+			this.#cached_st = current_colors ? style_text_ansi : NO_COLOR_ST;
 			this.#cached_error = undefined;
 			this.#cached_warn = undefined;
 			this.#cached_info = undefined;
@@ -321,7 +422,7 @@ export class Logger {
 	 * Formats the label portion of log output with the given style function.
 	 * Applies color styling if enabled, otherwise returns plain bracketed label.
 	 */
-	#format_label(st: LogStyle, colored: boolean): string {
+	#format_label(st: StyleText, colored: boolean): string {
 		if (!this.label) return '';
 
 		return colored
@@ -493,7 +594,7 @@ export class Logger {
 export interface LoggerOptions {
 	/**
 	 * Log level for this logger instance.
-	 * Inherits from parent or defaults to 'info'.
+	 * Inherits from parent or defaults to the process-wide default (see the `Logger` `level` getter).
 	 */
 	level?: LogLevel;
 
@@ -506,9 +607,7 @@ export interface LoggerOptions {
 
 	/**
 	 * Whether to use colors in output, forcing them on or off whatever the output stream is.
-	 * Inherits from parent or defaults to the environment: on when writing to a terminal
-	 * through the global `console`, adjusted by `FORCE_COLOR`, `NO_COLOR`, `NODE_DISABLE_COLORS`,
-	 * `CLAUDECODE`, and `TERM` (see the `Logger` `colors` getter).
+	 * Inherits from parent or defaults to `configure_log_colors`'s value, else off.
 	 */
 	colors?: boolean;
 }
