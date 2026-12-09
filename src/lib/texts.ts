@@ -70,9 +70,9 @@ export type TranslationOf<T extends TextValue> = T extends string
 	: PluralForms;
 
 /** A text's languages beside English: a wording per locale, and which of those are drafts. */
-export type TextTranslation<T extends TextValue = TextValue, L extends string = never> = {
-	readonly [K in L]?: TranslationOf<T>;
-} & {
+export type TextTranslation<T extends TextValue = TextValue, L extends string = never> = Readonly<
+	Partial<Record<L, TranslationOf<T>>>
+> & {
 	/** The languages whose wording here no person has reviewed yet. */
 	readonly draft?: ReadonlyArray<L>;
 };
@@ -107,7 +107,7 @@ export type TextSet<
 } & { readonly [TEXT_SET_MARK]: true };
 
 /** Any text set, whatever its languages. */
-export type AnyTextSet = { readonly [key: string]: AnyTextDef } & {
+export type AnyTextSet = Readonly<Record<string, AnyTextDef>> & {
 	readonly [TEXT_SET_MARK]: true;
 };
 

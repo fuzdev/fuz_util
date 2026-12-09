@@ -50,6 +50,7 @@ describe('extend_texts', () => {
 	test('the extended texts have the library texts’ shape', () => {
 		const library = create_texts(LIBRARY_TEXT_SET);
 		const own: typeof library = create_texts(extended, () => ES);
+		assert.strictEqual(library.close(), 'close');
 		assert.strictEqual(own.close(), 'cerrar');
 	});
 

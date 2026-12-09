@@ -6,6 +6,7 @@ import {
 	benchmark_format_markdown_grouped
 } from '#lib/benchmark_format.ts';
 import type { BenchmarkResult } from '#lib/benchmark_types.ts';
+import { BenchmarkStats } from '#lib/benchmark_stats.ts';
 
 // Helper to create minimal benchmark results for testing
 const create_result = (name: string, ops_per_second: number): BenchmarkResult => ({
@@ -13,7 +14,8 @@ const create_result = (name: string, ops_per_second: number): BenchmarkResult =>
 	iterations: 1000,
 	total_time_ms: 1000,
 	timings_ns: [],
-	stats: {
+	// a `BenchmarkStats` holding fixed values, not ones computed from timings
+	stats: Object.assign(Object.create(BenchmarkStats.prototype) as BenchmarkStats, {
 		mean_ns: 1_000_000_000 / ops_per_second,
 		p50_ns: 1_000_000_000 / ops_per_second,
 		std_dev_ns: 100,
@@ -31,7 +33,7 @@ const create_result = (name: string, ops_per_second: number): BenchmarkResult =>
 		sample_size: 1000,
 		raw_sample_size: 1000,
 		failed_iterations: 0
-	},
+	}),
 	budget: {
 		duration_ms: 1000,
 		warmup_iterations: 10,
