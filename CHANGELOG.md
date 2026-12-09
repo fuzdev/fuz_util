@@ -1,5 +1,11 @@
 # @fuzdev/fuz_util
 
+## 0.86.0
+
+### Minor Changes
+
+- feat: add `texts.ts`, UI text declared as data and read as functions in the current locale — `define_texts`, `create_text_definers` (an app's `define_texts` and `extend_texts`), `create_texts`, `format_text`, `split_text` (moved from fuz_ui), and their types; fuz_ui's and fuz_app's texts are declared with it ([007a760](https://github.com/fuzdev/fuz_util/commit/007a760))
+
 ## 0.85.0
 
 ### Minor Changes
