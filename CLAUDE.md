@@ -34,6 +34,14 @@ fuz_util is a **foundational utility library**:
 - `array.ts` - array manipulation helpers
 - `object.ts` - object utilities
 - `string.ts` - string manipulation
+- `texts.ts` - UI text as data, every language side by side, read as
+  functions in the current locale: `define_texts` (a library's English),
+  `create_define_texts` (an app's languages), `extend_texts` (an app's
+  languages added to a library's set, every key required, `null` for none
+  yet), `create_texts`, `format_text` (`{name}` substitution, plural forms by
+  `Intl.PluralRules`, English fallback), and `split_text` (named markup slots
+  in the language's order). No Svelte: fuz_ui's `SplitText` and its texts
+  context build on it
 - `json.ts` - JSON helpers
 - `map.ts` - Map utilities
 - `iterator.ts` - iterator helpers
