@@ -1,7 +1,7 @@
 import { describe, assert, test } from 'vitest';
 
 import {
-	create_define_texts,
+	create_text_definers,
 	create_texts,
 	define_texts,
 	format_count,
@@ -14,7 +14,7 @@ import {
 	type TextContext
 } from '#lib/texts.ts';
 
-const define_texts_es = create_define_texts<'es' | 'ht'>();
+const { define_texts: define_texts_es } = create_text_definers<'es' | 'ht'>();
 
 const texts = define_texts_es({
 	members: { en: 'Members', es: 'Integrantes' },
@@ -91,6 +91,18 @@ describe('select_plural', () => {
 	});
 });
 
+describe('plural translation of a string English', () => {
+	test('a language inflects a `{count}` English leaves alone', () => {
+		const set = define_texts_es({
+			active: { en: '{count} active', es: { one: '{count} activa', other: '{count} activas' } }
+		});
+		const t = create_texts(set, () => ES);
+		assert.strictEqual(t.active({ count: 1 }), '1 activa');
+		assert.strictEqual(t.active({ count: 2 }), '2 activas');
+		assert.strictEqual(create_texts(set).active({ count: 1 }), '1 active');
+	});
+});
+
 describe('format_count', () => {
 	test('a count takes the tag’s digit grouping', () => {
 		assert.strictEqual(format_count('en', 12345), '12,345');
@@ -123,6 +135,12 @@ describe('define_texts', () => {
 		assert.ok(is_text_set(texts));
 		assert.ok(is_text_set(define_texts({ a: { en: 'A' } })));
 		assert.notOk(is_text_set({ members: { en: 'Members' } }));
+	});
+
+	test('the mark is a registered symbol, invisible to entries and JSON', () => {
+		assert.ok(Symbol.for('@fuzdev/fuz_util/texts.text_set') in texts);
+		assert.deepEqual(Object.keys(define_texts({ a: { en: 'A' } })), ['a']);
+		assert.strictEqual(JSON.stringify(define_texts({ a: { en: 'A' } })), '{"a":{"en":"A"}}');
 	});
 });
 
@@ -162,6 +180,12 @@ describe('create_texts', () => {
 				// @ts-expect-error a translation takes its English's shape
 				b: { en: 'B', es: { other: 'B' } }
 			});
+			// a `{count}` may take forms in a language whatever its English is
+			define_texts_es({
+				c: { en: '{count} active', es: { one: '{count} activa', other: '{count} activas' } }
+			});
+			// @ts-expect-error a `{count}` is a number
+			create_texts(define_texts({ d: { en: '{count} active' } })).d({ count: '3' });
 		};
 		assert.strictEqual(typeof type_checks, 'function');
 	});

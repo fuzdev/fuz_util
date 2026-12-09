@@ -2,8 +2,8 @@ import { describe, assert, test } from 'vitest';
 
 import {
 	create_texts,
+	create_text_definers,
 	define_texts,
-	extend_texts,
 	is_text_set,
 	type PlainTextKey,
 	type TextContext,
@@ -18,8 +18,11 @@ const LIBRARY_TEXT_SET = define_texts({
 
 const ES: TextContext = { locale: 'es', intl_tag: 'es' };
 
+const { extend_texts } = create_text_definers<'es' | 'fr'>();
+const { extend_texts: extend_texts_es } = create_text_definers<'es'>();
+
 describe('extend_texts', () => {
-	const extended = extend_texts<typeof LIBRARY_TEXT_SET, 'es' | 'fr'>(LIBRARY_TEXT_SET, {
+	const extended = extend_texts(LIBRARY_TEXT_SET, {
 		close: { es: 'cerrar', draft: ['es'] },
 		greeting: { es: 'Hola, {name}', fr: 'Bonjour, {name}' },
 		item_count: null
@@ -54,18 +57,24 @@ describe('extend_texts', () => {
 		// checked by the typecheck, never run
 		const type_checks = (): void => {
 			// @ts-expect-error `item_count` is missing
-			extend_texts<typeof LIBRARY_TEXT_SET, 'es'>(LIBRARY_TEXT_SET, {
+			extend_texts_es(LIBRARY_TEXT_SET, {
 				close: null,
 				greeting: null
 			});
-			extend_texts<typeof LIBRARY_TEXT_SET, 'es'>(LIBRARY_TEXT_SET, {
+			extend_texts_es(LIBRARY_TEXT_SET, {
 				close: null,
 				greeting: null,
 				item_count: null,
 				// @ts-expect-error a key the set doesn't have
 				gone: null
 			});
-			extend_texts<typeof LIBRARY_TEXT_SET, 'es'>(LIBRARY_TEXT_SET, {
+			extend_texts_es(LIBRARY_TEXT_SET, {
+				// @ts-expect-error a locale the definers weren't given
+				close: { fr: 'fermer' },
+				greeting: null,
+				item_count: null
+			});
+			extend_texts_es(LIBRARY_TEXT_SET, {
 				// @ts-expect-error a plural's translation is forms
 				item_count: { es: 'artículos' },
 				close: null,

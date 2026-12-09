@@ -14,14 +14,21 @@
  * ```
  *
  * and reads it through `create_texts` — `t.members()`,
- * `t.member_count({count})`. An app with its own languages types their codes
- * once (`create_define_texts<'es' | 'fr'>()`) and writes each translation
- * beside its English, and adds its languages to a library's set with
- * `extend_texts`, which holds the translations to that set's keys and
- * leaves the English where the library wrote it.
+ * `t.member_count({count})`. An app names its languages once:
+ *
+ * ```ts
+ * export const {define_texts, extend_texts} = create_text_definers<'es' | 'fr'>();
+ * ```
+ *
+ * and with its `define_texts` writes each translation beside its English,
+ * and with its `extend_texts` adds its languages to a library's set, holding
+ * the translations to that set's keys and leaving the English where the
+ * library wrote it.
  *
  * The grammar is `{name}` substitution and nothing else, and plurals are
- * objects keyed by plural category rather than ICU syntax, so a set stays
+ * objects keyed by plural category rather than ICU syntax. A text with a
+ * `{count}` may be plural forms in any language whatever its English is, so
+ * English can say `'{count} active'` and Spanish `activa` / `activas`. A set stays
  * data: a translator's export, a coverage report, or a JSON twin for another
  * language is a walk over it. English is required; every other language falls
  * back to it, and `draft` lists the languages whose wording no person has
@@ -51,8 +58,16 @@ export type PluralForms = { other: string } & Partial<
 /** One language's wording of a text: a string, or a plural text's forms. */
 export type TextValue = string | PluralForms;
 
-/** The shape a translation takes, given the English: a string for a string, forms for forms. */
-export type TranslationOf<T extends TextValue> = T extends string ? string : PluralForms;
+/**
+ * The shape a translation takes, given the English: forms for forms, a string
+ * for a string — or forms, where the English has a `{count}` a language may
+ * inflect for though English doesn't.
+ */
+export type TranslationOf<T extends TextValue> = T extends string
+	? 'count' extends PlaceholderNames<T>
+		? string | PluralForms
+		: string
+	: PluralForms;
 
 /** A text's languages beside English: a wording per locale, and which of those are drafts. */
 export type TextTranslation<T extends TextValue = TextValue, L extends string = never> = {
@@ -73,53 +88,39 @@ export interface AnyTextDef {
 	readonly draft?: ReadonlyArray<string>;
 }
 
-declare const text_set_brand: unique symbol;
+/**
+ * The key a text set carries to be told apart from any other object — a
+ * registered symbol, so a set made by another loaded copy of this module is
+ * still recognized.
+ */
+const TEXT_SET_MARK: unique symbol = Symbol.for('@fuzdev/fuz_util/texts.text_set');
 
 /**
  * A text set: what `define_texts` and `extend_texts` return — the
- * definitions, branded so a set is told apart from any other export.
+ * definitions, marked so a set is told apart from any other export.
  */
 export type TextSet<
 	T extends Record<string, TextValue> = Record<string, TextValue>,
 	L extends string = never
 > = {
 	readonly [K in keyof T]: TextDef<T[K], L>;
-} & { readonly [text_set_brand]: true };
+} & { readonly [TEXT_SET_MARK]: true };
 
 /** Any text set, whatever its languages. */
 export type AnyTextSet = { readonly [key: string]: AnyTextDef } & {
-	readonly [text_set_brand]: true;
+	readonly [TEXT_SET_MARK]: true;
 };
 
 /** The keys of the texts of the set `S`. */
-type TextSetKey<S> = Exclude<keyof S, typeof text_set_brand>;
+type TextSetKey<S> = Exclude<keyof S, typeof TEXT_SET_MARK>;
 
-const text_sets: WeakSet<object> = new WeakSet();
+/** Marks `defs` as a text set, the mark hidden from `Object.entries` and JSON. */
+const mark_text_set = <T extends object>(defs: T): T =>
+	Object.defineProperty(defs, TEXT_SET_MARK, { value: true });
 
-/**
- * A `define_texts` for an app's languages `L`, so each translation's locale
- * key is checked.
- *
- * @returns a definer whose texts may carry `L`'s translations
- */
-export const create_define_texts =
-	<L extends string>() =>
-	<const T extends Record<string, TextValue>>(defs: {
-		[K in keyof T]: TextDef<T[K], L>;
-	}): TextSet<T, L> => {
-		text_sets.add(defs);
-		return defs as TextSet<T, L>;
-	};
-
-/**
- * Declares a text set in English. The English of each text is kept literal, so
- * a text's parameters are inferred from its `{name}` placeholders.
- */
-export const define_texts = create_define_texts<never>();
-
-/** Whether `value` is a text set `define_texts` or `extend_texts` returned. */
+/** Whether `value` is a text set a definer returned. */
 export const is_text_set = (value: unknown): value is AnyTextSet =>
-	typeof value === 'object' && value !== null && text_sets.has(value);
+	typeof value === 'object' && value !== null && TEXT_SET_MARK in value;
 
 /** The English of each text of the set `S`, by key. */
 export type TextSetEnglish<S> = {
@@ -140,26 +141,51 @@ export type TextTranslations<S, L extends string> = {
 	readonly [K in keyof TextSetEnglish<S>]: TextTranslation<TextSetEnglish<S>[K], L> | null;
 };
 
+/** The two definers for one app's languages, as `create_text_definers` returns them. */
+export interface TextDefiners<L extends string> {
+	/**
+	 * Declares a text set, each text's English beside its translations into
+	 * `L`. The English of each text is kept literal, so a text's parameters are
+	 * inferred from its `{name}` placeholders.
+	 */
+	define_texts: <const T extends Record<string, TextValue>>(defs: {
+		[K in keyof T]: TextDef<T[K], L>;
+	}) => TextSet<T, L>;
+	/**
+	 * A library's text set with `L` added: the set's English as the library
+	 * wrote it, and `translations`' wording beside each — every key of the set,
+	 * each its translations or `null` for none yet.
+	 */
+	extend_texts: <S extends AnyTextSet>(
+		set: S,
+		translations: TextTranslations<S, L>
+	) => TextSet<TextSetEnglish<S>, L>;
+}
+
 /**
- * A text set's texts with the languages `L` added: the set's English as it
- * wrote it, and `translations`' wording beside each.
+ * The definers for an app's languages `L`, named once so every translation's
+ * locale is checked and no call names them again.
  *
- * @param set - the set to translate, as a library declares it
- * @param translations - every key of `set`, each its translations or `null`
- * @returns a new set, `set`'s English with `translations` beside it
+ * @returns `define_texts` and `extend_texts`, both over `L`
  */
-export const extend_texts = <S extends AnyTextSet, L extends string>(
-	set: S,
-	translations: TextTranslations<S, L>
-): TextSet<TextSetEnglish<S>, L> => {
-	const defs: Record<string, AnyTextDef> = {};
-	for (const [key, def] of Object.entries(set as Record<string, AnyTextDef>)) {
-		const translation = (translations as Record<string, object | null | undefined>)[key];
-		defs[key] = translation ? { ...translation, en: def.en } : { en: def.en };
+export const create_text_definers = <L extends string>(): TextDefiners<L> => ({
+	define_texts: (defs) => mark_text_set(defs) as never,
+	extend_texts: (set, translations) => {
+		const defs: Record<string, AnyTextDef> = {};
+		for (const [key, def] of Object.entries(set as Record<string, AnyTextDef>)) {
+			const translation = (translations as Record<string, object | null | undefined>)[key];
+			defs[key] = translation ? { ...translation, en: def.en } : { en: def.en };
+		}
+		return mark_text_set(defs) as never;
 	}
-	text_sets.add(defs);
-	return defs as TextSet<TextSetEnglish<S>, L>;
-};
+});
+
+/**
+ * Declares a text set in English, as a library does. The English of each text
+ * is kept literal, so a text's parameters are inferred from its `{name}`
+ * placeholders.
+ */
+export const { define_texts } = create_text_definers<never>();
 
 // params
 
@@ -176,9 +202,14 @@ export type TextPlaceholderNames<T extends TextValue> = T extends string
 /** A value substituted for a placeholder. */
 export type TextParam = string | number;
 
-/** The parameters a text takes: one per placeholder, and `count` for a plural. */
+/**
+ * The parameters a text takes: one per placeholder, and `count` — a number,
+ * since a translation may pick its form by it — for a plural or a `{count}`.
+ */
 export type TextParams<T extends TextValue> = T extends string
-	? Record<PlaceholderNames<T>, TextParam>
+	? 'count' extends PlaceholderNames<T>
+		? { count: number } & Record<Exclude<PlaceholderNames<T>, 'count'>, TextParam>
+		: Record<PlaceholderNames<T>, TextParam>
 	: { count: number } & Record<Exclude<TextPlaceholderNames<T>, 'count'>, TextParam>;
 
 /**
