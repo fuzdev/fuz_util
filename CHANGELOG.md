@@ -1,5 +1,14 @@
 # @fuzdev/fuz_util
 
+## 0.87.0
+
+### Minor Changes
+
+- Update dependencies (BREAKING CHANGES) ([16a53ab](https://github.com/fuzdev/fuz_util/commit/16a53ab))
+  
+  Breaking dependency changes:
+  - svelte-docinfo: 0.18.1 → 0.20.1 (minor)
+
 ## 0.86.0
 
 ### Minor Changes
