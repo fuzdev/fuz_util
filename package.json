@@ -79,7 +79,7 @@
   "devDependencies": {
     "@changesets/changelog-git": "^0.2.1",
     "@fuzdev/blake3-wasm": "^0.2.1",
-    "@fuzdev/fuz_code": "^0.61.0",
+    "@fuzdev/fuz_code": "^0.62.0",
     "@fuzdev/fuz_css": "^0.85.0",
     "@fuzdev/fuz_schema": "^0.7.1",
     "@fuzdev/fuz_ui": "^0.238.0",
