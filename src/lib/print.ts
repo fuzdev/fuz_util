@@ -2,28 +2,50 @@ import type { Timings } from './timings.ts';
 import type { Logger } from './log.ts';
 
 /**
- * A style name fuz_util prints with.
+ * A style name `st` and a `StyleText` take, the subset of Node's `util.styleText` formats that
+ * `style_text_ansi` writes.
  */
-export type StyleName = 'blue' | 'cyan' | 'gray' | 'green' | 'magenta' | 'red' | 'white' | 'yellow';
+export type StyleName =
+	'blue' | 'bold' | 'cyan' | 'dim' | 'gray' | 'green' | 'magenta' | 'red' | 'white' | 'yellow';
 
 /**
  * Styles text for a terminal. `style_text_ansi` and Node's `util.styleText` are two.
  */
 export type StyleText = (format: StyleName, text: string) => string;
 
-// the SGR open code of each style, all closed by `STYLE_CLOSE`, the codes of Node's `inspect.colors`
-const STYLE_OPEN: Record<StyleName, string> = {
-	blue: '\u001b[34m',
-	cyan: '\u001b[36m',
-	gray: '\u001b[90m',
-	green: '\u001b[32m',
-	magenta: '\u001b[35m',
-	red: '\u001b[31m',
-	white: '\u001b[37m',
-	yellow: '\u001b[33m'
+// the default foreground, closing every color
+const COLOR_CLOSE = '\u001b[39m';
+// normal intensity, closing both `bold` and `dim`
+const INTENSITY_CLOSE = '\u001b[22m';
+
+interface Style {
+	open: string;
+	close: string;
+	// what a close inside the text becomes: a color's is replaced by its open, while an
+	// intensity's is kept and followed by the open, as `bold` and `dim` share their close
+	re_open: string;
+}
+
+const create_color = (open: string): Style => ({ open, close: COLOR_CLOSE, re_open: open });
+const create_intensity = (open: string): Style => ({
+	open,
+	close: INTENSITY_CLOSE,
+	re_open: INTENSITY_CLOSE + open
+});
+
+// the SGR codes of each style, those of Node's `inspect.colors`
+const STYLES: Record<StyleName, Style> = {
+	blue: create_color('\u001b[34m'),
+	bold: create_intensity('\u001b[1m'),
+	cyan: create_color('\u001b[36m'),
+	dim: create_intensity('\u001b[2m'),
+	gray: create_color('\u001b[90m'),
+	green: create_color('\u001b[32m'),
+	magenta: create_color('\u001b[35m'),
+	red: create_color('\u001b[31m'),
+	white: create_color('\u001b[37m'),
+	yellow: create_color('\u001b[33m')
 };
-// the default foreground
-const STYLE_CLOSE = '\u001b[39m';
 
 /**
  * Styles text with ANSI SGR codes whatever the output stream is, writing the bytes Node's
@@ -31,19 +53,24 @@ const STYLE_CLOSE = '\u001b[39m';
  * text re-opens `format`, so `style_text_ansi('red', 'a' + style_text_ansi('cyan', 'b') + 'c')`
  * colors `c` red again.
  *
+ * Only a close of `format`'s own kind re-opens it: a color re-opens after a nested color, and
+ * `bold` or `dim` after a nested `bold` or `dim`. The two share one close, normal intensity,
+ * so a nested `dim` ends an outer `bold` too, and the outer one's open follows that close
+ * rather than replacing it, as in Node.
+ *
  * It decides nothing about whether to color: pass it to `configure_print_colors` when coloring,
  * as decided by `log_colors_detect` or otherwise.
  *
  * @throws Error if `format` isn't a `StyleName`
  */
 export const style_text_ansi: StyleText = (format, text) => {
-	if (!Object.hasOwn(STYLE_OPEN, format)) throw new Error(`Unknown style: '${format}'`);
-	const open = STYLE_OPEN[format];
+	if (!Object.hasOwn(STYLES, format)) throw new Error(`Unknown style: '${format}'`);
+	const { open, close, re_open } = STYLES[format];
 	// each close but a final one re-opens this style, as Node's does
-	const re_opened = text.endsWith(STYLE_CLOSE)
-		? text.slice(0, -STYLE_CLOSE.length).replaceAll(STYLE_CLOSE, open) + STYLE_CLOSE
-		: text.replaceAll(STYLE_CLOSE, open);
-	return open + re_opened + STYLE_CLOSE;
+	const re_opened = text.endsWith(close)
+		? text.slice(0, -close.length).replaceAll(close, re_open) + close
+		: text.replaceAll(close, re_open);
+	return open + re_opened + close;
 };
 
 /**
