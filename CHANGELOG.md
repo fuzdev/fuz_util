@@ -1,5 +1,12 @@
 # @fuzdev/fuz_util
 
+## 0.88.0
+
+### Minor Changes
+
+- **breaking** deps: peer on `@fuzdev/fuz_schema` `>=0.8.0`, as `args.ts` reads entry metadata with its renamed `resolve_schema_meta` ([746f685](https://github.com/fuzdev/fuz_util/commit/746f685))
+- feat: `StyleName` in `print.ts` gains `bold` and `dim`, which `style_text_ansi` writes as Node's `util.styleText` does: SGR 1 and 2, both closed by SGR 22. Because they share that close, a nested `bold` or `dim` ends an outer one, which re-opens after the kept close. A consumer's own `StyleText` must now accept both names ([209a4d6](https://github.com/fuzdev/fuz_util/commit/209a4d6))
+
 ## 0.87.0
 
 ### Minor Changes
