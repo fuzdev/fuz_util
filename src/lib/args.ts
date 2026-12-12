@@ -7,7 +7,7 @@ import {
 } from '@fuzdev/fuz_schema/schema.ts';
 import {
 	get_schema_entries,
-	get_schema_meta,
+	resolve_schema_meta,
 	unwrap_schema
 } from '@fuzdev/fuz_schema/introspect.ts';
 
@@ -113,7 +113,7 @@ const analyze_schema = (schema: AnySchema): SchemaAnalysisResult => {
 		}
 
 		// found on any wrapper layer of the entry, the outermost that has it
-		const field_aliases = get_schema_meta(field_schema, 'aliases');
+		const field_aliases = resolve_schema_meta(field_schema, 'aliases');
 		if (field_aliases) {
 			for (const alias of field_aliases) {
 				// Check for alias-canonical conflict
