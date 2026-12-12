@@ -9,6 +9,8 @@
 
 /* eslint-disable no-console */
 
+import { args } from '@fuzdev/gro/args.ts';
+
 import { create_random_alea } from '../lib/random_alea.ts';
 import { create_random_xoshiro } from '../lib/random_xoshiro.ts';
 import { stats_mean, stats_variance } from '../lib/stats.ts';
@@ -20,7 +22,7 @@ import {
 	create_random_xorshift32
 } from '../test/random_test_helpers.ts';
 
-const deep = process.argv.includes('--deep');
+const deep = args.includes('--deep');
 const N = deep ? 10_000_000 : 1_000_000;
 
 // thresholds that scale with sample size

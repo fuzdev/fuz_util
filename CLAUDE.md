@@ -115,6 +115,9 @@ npm run benchmark:deep_equal   # Run individual benchmark
 ```
 
 Baseline stored in `src/benchmarks/baseline.json` (gitignored — local-only).
+On gro's binary, `gro run --allow-run=git src/benchmarks/run.ts` (`--save` adds
+`--allow-write=src/benchmarks '--allow-run-env=GIT_*,XDG_CONFIG_HOME,SUDO_UID'`), since
+`run.ts` starts `git` and writes the baseline.
 
 `benchmark_baseline.ts` is pure: `benchmark_baseline_create`, `_serialize`,
 `_parse` (a `Result`), and a synchronous `_compare`; callers do the file I/O.

@@ -47,6 +47,15 @@ npm run benchmark:deep_equal
 npm run benchmark:deep_equal_comparison
 ```
 
+On gro's binary the suite is run by path with the grants it reads: it starts `git`,
+and saving the baseline writes `src/benchmarks` and reads git's environment. The Node gro accepts the same flags
+and notes that they confine nothing.
+
+```bash
+gro run --allow-run=git src/benchmarks/run.ts
+gro run --allow-run=git --allow-write=src/benchmarks '--allow-run-env=GIT_*,XDG_CONFIG_HOME,SUDO_UID' src/benchmarks/run.ts --save
+```
+
 ### In Your Project
 
 ```bash

@@ -8,14 +8,16 @@
 
 /* eslint-disable no-console */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { args } from '@fuzdev/gro/args.ts';
 import { format_file } from '@fuzdev/gro/format_file.ts';
+import { fs } from '@fuzdev/gro/fs.ts';
 import {
 	GIT_LOCAL_PASS_ENV,
 	git_current_branch_name,
 	git_current_commit_hash,
 	to_git_program
 } from '@fuzdev/gro/git.ts';
+import { runtime_version } from '@fuzdev/gro/runtime_version.ts';
 import { spawn } from '@fuzdev/gro/spawn.ts';
 
 import { Benchmark } from '../lib/benchmark.ts';
@@ -29,8 +31,9 @@ import {
 import { slugify } from '../lib/path.ts';
 import { deep_equal } from '../lib/deep_equal.ts';
 
-const save_baseline = process.argv.includes('--save');
-const BASELINE_FILE = 'src/benchmarks/baseline.json';
+const save_baseline = args.includes('--save');
+const BASELINE_DIR = 'src/benchmarks';
+const BASELINE_FILE = `${BASELINE_DIR}/baseline.json`;
 
 // Configure benchmark
 const bench = new Benchmark({
@@ -96,7 +99,7 @@ console.log(bench.table());
 // Baseline comparison
 //
 
-const stored = await readFile(BASELINE_FILE, 'utf-8').catch(() => null);
+const stored = await fs.project.read_text_if_exists(BASELINE_FILE);
 const parsed = stored === null ? null : benchmark_baseline_parse(stored);
 if (parsed && !parsed.ok) console.warn(`Ignoring baseline: ${parsed.message}`);
 
@@ -104,7 +107,7 @@ const comparison = benchmark_baseline_compare(
 	bench.results(),
 	parsed?.ok ? parsed.baseline : null,
 	{
-		runtime_version: process.version,
+		runtime_version,
 		regression_threshold: 1.05, // 5% threshold to reduce noise
 		staleness_warning_days: 30
 	}
@@ -118,10 +121,12 @@ if (save_baseline) {
 	const baseline = benchmark_baseline_create(bench.results(), {
 		git_commit: await git_current_commit_hash(git),
 		git_branch: await git_current_branch_name(git),
-		runtime_version: process.version
+		runtime_version
 	});
-	await writeFile(
-		BASELINE_FILE,
+	// opened by path, the directory `--allow-write=src/benchmarks` grants on gro's binary
+	const baseline_dir = await fs.open_dir(`${fs.project.path}/${BASELINE_DIR}`);
+	await baseline_dir.write(
+		'baseline.json',
 		format_file(benchmark_baseline_serialize(baseline), { filepath: BASELINE_FILE })
 	);
 	console.log(`\n✓ Baseline saved to ${BASELINE_FILE}`);
