@@ -210,8 +210,10 @@ export const map_concurrent = async <T, R>(
  * Like `map_concurrent` but collects all results/errors instead of failing fast.
  * Returns an array of settlement objects matching the `Promise.allSettled` pattern.
  *
- * On abort, resolves with partial results: completed items keep their real settlements,
- * in-flight and un-started items are settled as rejected with the abort reason.
+ * On abort, resolves with partial results: completed items keep their real settlements
+ * and in-flight items are settled as rejected with the abort reason. Items not yet started
+ * are left out, so the array can be shorter than the input, and is empty when the signal
+ * was already aborted.
  *
  * @param concurrency - maximum number of concurrent operations
  * @param signal - optional `AbortSignal` to cancel processing
