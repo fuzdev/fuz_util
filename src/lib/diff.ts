@@ -723,8 +723,8 @@ const parse_hunk_header = (line: string): DiffEdit | null => {
  * a hunk, but after headers with no hunks its hunks are returned as if they
  * were the first file's. git prints a file replaced by a symlink as two.
  *
- * The patch must be exact text: with git, `--no-textconv --no-ext-diff
- * --no-color` and no `--word-diff`. Options that ignore whitespace or lines
+ * The patch must be exact text: with git, `--no-textconv`, `--no-ext-diff`,
+ * and `--no-color`, and no `--word-diff`. Options that ignore whitespace or lines
  * (`-w`, `-b`, `--ignore-blank-lines`, `-I`) can go undetected, and then a
  * change is missing, or a context line holds one side's text where the two
  * differ.
