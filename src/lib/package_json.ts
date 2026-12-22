@@ -5,7 +5,7 @@ import { count_graphemes } from './string.ts';
 import { transform_empty_object_to_undefined } from './object.ts';
 import { Url } from './url.ts';
 
-// the email pattern of Zod's `z.email()`, in the form without lookaheads
+/** The email pattern of Zod's `z.email()`, in the form without lookaheads. */
 const EMAIL =
 	/^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
 const Email = s.pipe(s.string, s.regex(EMAIL, 'an email'));
@@ -49,21 +49,22 @@ export const ExportValue: s.Schema<ExportValue, ExportValue> = s.lazy(() =>
 );
 
 /**
- * Package exports can be:
- * 1. A string (shorthand for main export)
- * 2. null (to block exports)
- * 3. A record of export conditions/paths
+ * The `exports` field: a string for the main export alone, or an object keyed by subpaths or by
+ * conditions. Node reads a `null` here as no `exports` at all, so unlike a `null` inside the object
+ * it blocks nothing.
  */
 export const PackageJsonExports = s.union([s.string, s.literal(null), s.record(ExportValue)]);
 export type PackageJsonExports = s.Infer<typeof PackageJsonExports>;
 
 /**
- * Keeps unknown keys. The output is the input itself when nothing in it changed.
+ * A `package.json`, with the Fuz extension fields `tagline`, `glyph`, `logo` and `logo_alt`. Unknown
+ * keys are kept. The output is the input object itself, except that an `exports` of `{}` gives a
+ * copy where it's `undefined`.
  *
  * @see https://docs.npmjs.com/cli/v10/configuring-npm/package-json
  */
 export const PackageJson = s.loose_object({
-	// according to the npm docs, `name` and `version` are the only required properties
+	// npm requires `name` and `version` only to publish
 	name: s.string,
 	version: s.optional(s.string),
 	private: s.optional(

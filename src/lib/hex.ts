@@ -1,14 +1,4 @@
-/**
- * Hex encoding and decoding helpers.
- *
- * @module
- */
-
-/**
- * Converts a `Uint8Array` to a lowercase hex string.
- *
- * @returns hex string with two characters per byte
- */
+/** Encodes bytes as lowercase hex, two digits for each. */
 export const to_hex = (bytes: Uint8Array): string => {
 	const lookup = get_byte_to_hex();
 	let hex = '';
@@ -19,11 +9,8 @@ export const to_hex = (bytes: Uint8Array): string => {
 };
 
 /**
- * Decodes a hex string to a `Uint8Array`.
- * Whitespace is stripped before parsing. Returns `null` for invalid hex.
- *
- * @param hex - hex string to decode (case-insensitive, whitespace allowed)
- * @returns decoded bytes, or `null` if the input is not valid hex
+ * Decodes hex in either case, ignoring whitespace. Returns `null` when the rest isn't pairs of hex
+ * digits, so for a `0x` prefix too.
  */
 export const from_hex = (hex: string): Uint8Array | null => {
 	const clean = hex.replace(/\s/g, '');
@@ -35,7 +22,7 @@ export const from_hex = (hex: string): Uint8Array | null => {
 	return bytes;
 };
 
-// Lazily computed lookup table for byte to hex conversion
+/** The two hex digits of each byte value, computed on the first call of `get_byte_to_hex`. */
 let byte_to_hex: Array<string> | undefined;
 const get_byte_to_hex = (): Array<string> => {
 	if (byte_to_hex === undefined) {

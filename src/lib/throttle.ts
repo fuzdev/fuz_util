@@ -4,32 +4,34 @@ import { EMPTY_OBJECT } from './object.ts';
 
 export interface ThrottleOptions {
 	/**
-	 * Enforced milliseconds between calls. For `when='trailing'` this is the debounce delay.
+	 * The milliseconds a queued call waits, as `throttle` describes. It doesn't space out calls that
+	 * run at once.
+	 * @default 0
 	 */
 	delay?: number;
 	/**
-	 * When to call the throttled function. Defaults to `both`.
+	 * Which calls run: `'leading'` only those made when none is running, `'trailing'` only queued
+	 * ones, and `'both'` either. `'trailing'` isn't a debounce: a new call doesn't restart the wait, so
+	 * steady calls still run `cb` once per wait.
+	 * @default 'both'
 	 */
 	when?: 'both' | 'leading' | 'trailing';
 }
 
 /**
- * Throttles calls to a callback that returns a void promise.
- * Immediately invokes the callback on the first call unless `when` is `'trailing'`.
- * If the throttled function is called while a call is pending or queued,
- * the call is queued to run `delay` after it's made,
- * or, if a call is still running then, `delay` after that call settles,
- * and only the last call's args run.
- * In other words, all calls and their args are discarded
- * during the pending window except for the most recent.
- * Calls never overlap: a call made while the queued call runs opens a new window.
- * Unlike debouncing, this calls the throttled callback
- * both on the leading and trailing edges of the delay window by default,
- * and this can be customized by setting `when` to `'leading'` or `'trailing'`.
- * It also differs from a queue where every call to the throttled callback eventually runs.
- * The promise returned for a queued call settles like the callback's,
- * rejecting with its error, and the throttle keeps working after a rejection.
- * @returns same as `cb`
+ * Wraps an async `cb` so that the calls made while one is running become a single later call, with
+ * the arguments of the last.
+ *
+ * A call made when none is running or queued runs at once. So if `cb` settles before each next call,
+ * nothing is throttled, whatever the `delay`. With a `when` of `'trailing'` such a call is queued
+ * instead.
+ *
+ * Any other call is queued. A queued call runs `delay` after it was made, or, if another is still
+ * running then, `delay` after that one settles. Calls made in the meantime replace its arguments,
+ * don't restart the wait, and return the same promise. With a `when` of `'leading'` nothing is
+ * queued: a call made while one is running is dropped, and returns the promise of the running one.
+ *
+ * A promise settles as its call of `cb` does. Later calls still run after a rejection.
  */
 export const throttle = <T extends (...args: Array<any>) => Promise<void>>(
 	cb: T,
@@ -74,12 +76,12 @@ export const throttle = <T extends (...args: Array<any>) => Promise<void>>(
 			if (pending_promise === promise) pending_promise = null;
 		});
 		pending_promise = promise;
-		return promise; // the one chain, so an unhandled rejection surfaces like a plain async call
+		return promise; // the one chain, so an unhandled rejection surfaces, unless a queued call is waiting on this one
 	};
 
 	return ((...args) => {
 		if (pending_promise || next_deferred || when === 'trailing') {
-			return when === 'leading' ? pending_promise : defer(args); // discarded when pending and not trailing
+			return when === 'leading' ? pending_promise : defer(args); // `'leading'` drops a call made during another
 		} else {
 			return call(args);
 		}

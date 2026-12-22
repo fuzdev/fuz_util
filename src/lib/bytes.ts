@@ -1,16 +1,8 @@
-/**
- * Binary data conversion helpers.
- *
- * @module
- */
-
 const encoder = new TextEncoder();
 
 /**
- * Converts string or binary data to a `Uint8Array`.
- * Strings are UTF-8 encoded. `Uint8Array` inputs are returned as-is.
- *
- * @returns `Uint8Array` view of the data
+ * Encodes a string as UTF-8, or wraps binary data in a `Uint8Array` over the same memory. A
+ * `Uint8Array` is returned as it is.
  */
 export const to_bytes = (data: Uint8Array | BufferSource | string): Uint8Array => {
 	if (typeof data === 'string') return encoder.encode(data);
@@ -20,9 +12,8 @@ export const to_bytes = (data: Uint8Array | BufferSource | string): Uint8Array =
 };
 
 /**
- * Formats a byte count as a human-readable string.
- *
- * @returns formatted string like `'1.2 KB'` or `'3.4 MB'`
+ * Formats a byte count like `512 B`, `1.2 KB` or `3.4 MB`, in units of 1024. The largest unit is
+ * `GB`.
  */
 export const format_bytes = (n: number): string => {
 	if (n < 1024) return n + ' B';

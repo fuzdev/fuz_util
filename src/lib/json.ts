@@ -6,14 +6,11 @@ export interface JsonObject extends Record<string, Json> {}
 
 export interface JsonArray extends Array<Json> {}
 
-/**
- * Like `typeof json`, but includes arrays. Excludes `'undefined'` because it's not valid JSON.
- */
+/** The kinds of JSON value: like `typeof`, with `'null'` and `'array'` apart from `'object'`. */
 export type JsonType = 'string' | 'number' | 'boolean' | 'null' | 'object' | 'array';
 
 /**
- * Returns the `JsonType` of `value`, which is like `typeof json`
- * but includes `'array'` and omits `'undefined'`.
+ * The `JsonType` of `value`, or `undefined` for `undefined`, a function, a bigint or a symbol.
  */
 export const json_type_of = (value: Json): JsonType | undefined => {
 	const type = typeof value;
@@ -33,17 +30,24 @@ export const json_type_of = (value: Json): JsonType | undefined => {
 };
 
 /**
- * Embeds `data` as a JSON string, escaping single quotes.
- * Useful for optimizing JSON in JS because it parses faster.
+ * Writes `data` as JS source, the expression `JSON.parse('…')`. For large data V8 parses that faster
+ * than an object literal.
+ *
+ * The source is broken when a string or key in `data` has a `"`, a `\`, or a control character such
+ * as a newline: evaluating it throws or gives different data.
+ *
+ * @param stringify - must return JSON
  */
 export const json_embed = <T>(data: T, stringify: (data: T) => string = JSON.stringify): string =>
 	`JSON.parse('${stringify(data).replaceAll("'", "\\'").replaceAll('\n', '\\\n')}')`;
 
 /**
- * Serializes a value to JSON with deterministic key ordering.
- * Recursively sorts object keys alphabetically for consistent hashing.
+ * Like `JSON.stringify` with object keys in a fixed order at every depth, so the order they were
+ * added in doesn't change the text or a hash of it. Integer keys come first, ascending, and the rest
+ * are sorted by UTF-16 code unit.
  *
- * @returns deterministic JSON string representation
+ * Despite the type it returns `undefined` where `JSON.stringify` does, as for `undefined` or a
+ * function.
  */
 export const json_stringify_deterministic = (value: unknown): string =>
 	JSON.stringify(value, (_key, val) => {

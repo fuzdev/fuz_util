@@ -1,26 +1,19 @@
 /**
- * An alternative pattern to throwing and catching errors.
- * Uses the type system to strongly type error return values when desired.
- * Catching errors is then reserved for unexpected situations.
+ * A success or a failure, told apart by `ok`, each with its own fields beside it. Returning one
+ * instead of throwing puts the expected failures in the type, and leaves exceptions for the
+ * unexpected.
  */
 export type Result<TValue = object, TError = object> =
 	({ ok: true } & TValue) | ({ ok: false } & TError);
 
-/**
- * Frozen object representing a successful result.
- */
 export const OK = Object.freeze({ ok: true } as const);
 
-/**
- * Frozen object representing a failed result.
- */
 export const NOT_OK = Object.freeze({ ok: false } as const);
 
 /**
- * A helper that says,
- * "hey I know this is wrapped in a `Result`, but I expect it to be `ok`,
- * so if it's not, I understand it will throw an error that wraps the result".
+ * Returns the `value` of a `Result` that the caller expects to be `ok`.
  *
+ * @param message - for the error, in place of the result's own `message`
  * @throws ResultError if `result.ok` is false
  */
 export const unwrap = <TValue extends { value?: unknown }, TError extends { message?: string }>(
@@ -32,11 +25,9 @@ export const unwrap = <TValue extends { value?: unknown }, TError extends { mess
 };
 
 /**
- * A custom error class that's thrown by `unwrap`.
- * Wraps a failed `Result` with an optional message,
- * and also accepts an optional message that overrides the result's.
- * Useful for generic handling of unwrapped results
- * to forward custom messages and other failed result data.
+ * Thrown by `unwrap`, with the failed `Result` as `result`, so that a handler can read its other
+ * fields. The error's message is the `message` argument, or else the result's, or else
+ * `DEFAULT_MESSAGE`.
  */
 export class ResultError extends Error {
 	static DEFAULT_MESSAGE = 'unknown error';
@@ -50,8 +41,8 @@ export class ResultError extends Error {
 }
 
 /**
- * A helper that does the opposite of `unwrap`, throwing if the `Result` is ok.
- * Note that while `unwrap` returns the wrapped `value`, `unwrap_error` returns the entire result.
+ * The opposite of `unwrap`, for a `Result` that the caller expects to have failed. It returns the
+ * whole result, not one field of it.
  *
  * @throws Error if `result.ok` is true
  */

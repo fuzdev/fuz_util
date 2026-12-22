@@ -1,35 +1,25 @@
-/**
- * Generic topological sort using Kahn's algorithm.
- *
- * Orders items so that dependencies come before dependents.
- * Works with any item type that has `id` and optional `depends_on`.
- *
- * @module
- */
-
-/**
- * Minimum shape required for topological sorting.
- */
 export interface Sortable {
 	id: string;
+	/** The ids of the items that must come before this one. */
 	depends_on?: Array<string>;
 }
 
 /**
- * Result of topological sort.
+ * The sorted items, or what stopped the sort. `cycle` is set only when that was a cycle, and is
+ * usually its path, with the first id repeated at the end. When the first item that couldn't be
+ * sorted doesn't lead into the cycle, `cycle` and the message list every unsorted item instead.
  */
 export type TopologicalSortResult<T extends Sortable> =
 	{ ok: true; sorted: Array<T> } | { ok: false; error: string; cycle?: Array<string> };
 
 /**
- * Sort items by their dependencies using Kahn's algorithm.
+ * Sorts items so that each comes after its dependencies, by Kahn's algorithm. It fails on a duplicate
+ * id, a dependency that isn't in `items`, or a cycle.
  *
- * Returns items ordered so that dependencies come before dependents.
- * If a cycle is detected, returns an error with the cycle path.
+ * The same input always gives the same order, but items with no dependency between them don't keep
+ * the order of `items`: independent `a`, `b` and `c` come out as `c`, `b`, `a`.
  *
- * @param items - array of items to sort
- * @param label - label for error messages (e.g. "resource", "step")
- * @returns sorted items or error if cycle detected
+ * @param label - what the error messages call an item, such as `'package'`
  */
 export const topological_sort = <T extends Sortable>(
 	items: Array<T>,
@@ -108,8 +98,8 @@ export const topological_sort = <T extends Sortable>(
 };
 
 /**
- * Find a cycle in the dependency graph starting from unvisited nodes.
- * Used for error reporting when a cycle is detected.
+ * The path of a cycle that the first of `unvisited` leads into, with the first id repeated at the
+ * end. Returns `unvisited` itself when that item leads into none, as when the cycle depends on it.
  */
 const find_cycle = <T extends Sortable>(
 	item_map: Map<string, T>,

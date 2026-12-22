@@ -1,13 +1,14 @@
 /**
- * Escapes a string for literal matching in a RegExp.
- * @source https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/RegularExpressions
+ * Escapes a string for literal matching in a RegExp. It leaves `-` alone, so the result isn't safe
+ * inside a character class like `[…]`.
+ *
+ * @see https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/RegularExpressions
  */
 export const escape_regexp = (str: string): string => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
- * Reset a RegExp's lastIndex to 0 for global and sticky patterns.
- * Ensures consistent behavior by clearing state that affects subsequent matches.
- * @mutates regexp - sets lastIndex to 0 if regexp is global or sticky
+ * Sets the `lastIndex` of a global or sticky regexp to 0, so that its next `test` or `exec` starts
+ * at the beginning of the string. Returns the same regexp.
  */
 export const reset_regexp = <T extends RegExp>(regexp: T): T => {
 	if (regexp.global || regexp.sticky) {

@@ -8,8 +8,9 @@ export const to_array = <T>(value: T): T extends ReadonlyArray<any> ? T : Array<
 	Array.isArray(value) ? (value as any) : ([value] as any);
 
 /**
- * Removes an element from `array` at `index` in an unordered manner.
- * @mutates array - swaps element at index with last element, then pops
+ * Removes the element at `index` by moving the last element into its place, so nothing shifts and
+ * the order isn't kept. `index` isn't checked: -1, as from an `indexOf` that found nothing, removes
+ * the last element and leaves it as a property named `-1`.
  */
 export const remove_unordered = (array: Array<any>, index: number): void => {
 	array[index] = array[array.length - 1];

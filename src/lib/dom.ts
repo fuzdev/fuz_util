@@ -1,6 +1,7 @@
 /**
- * Checks if the given element is editable.
- * Returns `true` for text-based input types, textareas, and contenteditable elements.
+ * Whether an element is a `textarea`, an `input` of any type but `hidden`, checkboxes and buttons
+ * included, or has `contenteditable` set to true on the element itself. For content inside a
+ * `contenteditable` element, see `inside_editable`.
  */
 export const is_editable = (el: any): boolean => {
 	if (!el) return false;
@@ -14,7 +15,8 @@ export const is_editable = (el: any): boolean => {
 };
 
 /**
- * Returns `true` if the element is within a `contenteditable` ancestor.
+ * Whether an element is in editable content, by the nearest `contenteditable` attribute on it or an
+ * ancestor. Being an `input` or `textarea` isn't enough; `is_editable` covers those.
  */
 export const inside_editable = (el: Element): boolean => {
 	const found = el.closest('[contenteditable]');
@@ -22,9 +24,10 @@ export const inside_editable = (el: Element): boolean => {
 };
 
 /**
- * Checks if the element is interactive (clickable, focusable, or otherwise accepts user input).
- * Returns `true` for buttons, links, form controls,
- * and elements with interactive attributes and ARIA roles.
+ * Whether an element is one that people interact with, judged by its tag and attributes: a button,
+ * link, form control, `audio` or `video`, or any element with a `tabindex` other than -1,
+ * `contenteditable` set to true, `draggable="true"`, or a role of `button`, `link`, `menuitem`, `option`,
+ * `switch` or `tab`. Other roles, such as `checkbox`, don't count, and a disabled button does.
  */
 export const is_interactive = (el: any): boolean => {
 	if (!el) return false;
@@ -59,10 +62,10 @@ export const is_interactive = (el: any): boolean => {
 };
 
 /**
- * Stops an event from bubbling and doing default behavior.
- * @param immediate - defaults to `true` to use `stopImmediatePropagation` over `stopPropagation`
- * @param preventDefault - defaults to `true`
- * @mutates event - calls `preventDefault()`, `stopPropagation()`, or `stopImmediatePropagation()`
+ * Stops an event's propagation and its default action, and returns the event.
+ *
+ * @param immediate - whether to also keep the event from the element's remaining listeners, with
+ *   `stopImmediatePropagation`
  */
 export const swallow = <
 	T extends Pick<Event, 'preventDefault' | 'stopPropagation' | 'stopImmediatePropagation'>
@@ -82,9 +85,8 @@ export const swallow = <
 
 // TODO improve these types, the motivation was the strictness of Svelte DOM types
 /**
- * Handles the value of an event's target and invokes a callback.
- * Defaults to swallowing the event to prevent default actions and propagation.
- * @mutates event - calls `swallow()` which mutates the event if `swallow_event` is true
+ * Creates an event handler that calls `cb` with the `value` of the event's target. It calls `swallow`
+ * on the event first, unless `swallow_event` is `false`.
  */
 export const handle_target_value =
 	(cb: (value: any, event: any) => void, swallow_event = true) =>
@@ -93,9 +95,7 @@ export const handle_target_value =
 		cb(e.target.value, e);
 	};
 
-/**
- * Returns a boolean indicating if the current browser window, if any, is iframed inside of another.
- */
+/** Whether the page is inside an iframe, `false` where there's no `window`. */
 export const is_iframed = (): boolean => {
 	if (typeof window === 'undefined') return false;
 	try {

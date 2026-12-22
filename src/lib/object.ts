@@ -1,17 +1,16 @@
 import type { OmitStrict } from './types.ts';
 
 /**
- * Returns a boolean indicating if `value` is
- * a plain object, possibly created with `Object.create(null)`.
- * But warning! This fails for some obscure corner cases, use a proper library for weird things.
+ * Whether `value` is a plain object, one made by a literal or `Object.create(null)`. It checks only
+ * that `constructor` is `Object` or `undefined`. So it's wrong in some cases: `true` for `Math`, and
+ * `false` for an object with a `constructor` property of its own or from another realm.
  */
 export const is_plain_object = (value: any): boolean =>
 	value ? value.constructor === Object || value.constructor === undefined : false;
 
 /**
- * Iterated keys in `for..in` are always returned as strings,
- * so to prevent usage errors the key type of `mapper` is always a string.
- * Symbols are not enumerable as keys, so they're excluded.
+ * Creates an object with the same keys and the values `mapper` returns. `mapper` is given number keys
+ * as strings, and symbol keys are left out.
  */
 export const map_record = <T, K extends string | number, U>(
 	obj: Record<K, T>,
@@ -25,7 +24,7 @@ export const map_record = <T, K extends string | number, U>(
 };
 
 /**
- * Creates a new object without the specified `keys`.
+ * Creates a copy of `obj` without `keys`. A number in `keys` has no effect, though it typechecks.
  */
 export const omit = <T extends Record<K, any>, K extends keyof T>(
 	obj: T,
@@ -41,7 +40,8 @@ export const omit = <T extends Record<K, any>, K extends keyof T>(
 };
 
 /**
- * Creates a new object with properties that pass the `should_pick` predicate.
+ * Creates an object with the properties of `obj` that pass `should_pick`, whose `key` is always a
+ * string, even where `K` is a number.
  */
 export const pick_by = <T extends Record<K, any>, K extends string | number>(
 	obj: T,
@@ -58,9 +58,7 @@ export const pick_by = <T extends Record<K, any>, K extends string | number>(
 };
 
 /**
- * A commonly used form of `pick_by`.
- *
- * @returns `obj` with all `undefined` properties removed
+ * Creates a copy of `obj` without the properties whose value is `undefined`.
  *
  * @see https://github.com/Microsoft/TypeScript/issues/13195
  */
@@ -68,7 +66,8 @@ export const omit_undefined = <T extends Record<string | number, any>>(obj: T): 
 	pick_by(obj, (v) => v !== undefined) as T;
 
 /**
- * A more explicit form of `{put_this_first: obj.put_this_first, ...obj}`.
+ * Creates a copy of `obj` with `keys` first, in the order given. A key that `obj` doesn't have is
+ * added as `undefined`. Integer keys still come before all others, as in any JS object.
  */
 export const reorder = <T extends Record<K, any>, K extends string | number>(
 	obj: T,
@@ -88,9 +87,10 @@ export const reorder = <T extends Record<K, any>, K extends string | number>(
 export const EMPTY_OBJECT: Record<string | number | symbol, undefined> & object = Object.freeze({});
 
 /**
- * Performs a depth-first traversal of an object's enumerable properties,
- * calling `cb` for every key and value with the current `obj` context.
- * @param cb - receives the key, value, and `obj` for every enumerable property on `obj` and its descendents
+ * Calls `cb` for each enumerable property of `obj` and of the objects and arrays inside it, depth
+ * first, a parent before its children. An object that contains itself overflows the stack.
+ *
+ * @param cb - its third argument is the object that holds the property
  */
 export const traverse = (obj: any, cb: (key: string, value: any, obj: any) => void): void => {
 	if (!obj || typeof obj !== 'object') return;
@@ -101,6 +101,10 @@ export const traverse = (obj: any, cb: (key: string, value: any, obj: any) => vo
 	}
 };
 
+/**
+ * Returns `obj`, or `undefined` if it's truthy and has no enumerable own keys. That includes `[]`,
+ * `true`, `5`, a `Date`, and a `Map` with entries.
+ */
 export const transform_empty_object_to_undefined = <T>(obj: T): T | undefined => {
 	if (obj && Object.keys(obj).length === 0) {
 		return;

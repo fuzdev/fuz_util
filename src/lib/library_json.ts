@@ -10,27 +10,20 @@ import { pkg_json_from_package_json, pkg_json_keys, type PkgJson } from './pkg_j
 import type { PackageJson } from './package_json.ts';
 
 /**
- * A library's analyzed source: the module metadata produced by `svelte-docinfo`.
+ * A library's modules as analyzed by `svelte-docinfo`. Its Vite plugin and CLI leave out empty arrays
+ * and `false` flags, so the type is `ModuleJsonInput`, where those fields are optional.
  *
- * `modules` is typed as `svelte-docinfo`'s wire shape (`ModuleJsonInput`), the
- * input side where defaulted arrays and booleans may be absent. Its Vite plugin
- * (`virtual:svelte-docinfo`) and CLI emit exactly this compacted shape; gro's
- * loader instead hands back the parsed output-side superset (defaults
- * materialized), which is structurally assignable and can be re-compacted to the
- * wire shape with `compactReplacer`. Either way consumers must treat defaulted
- * fields as optional. `svelte-docinfo` is an optional peer dependency — install
- * it to type this field, otherwise the reference degrades to `any`.
+ * `svelte-docinfo` is an optional peer dependency. Install it to type `modules`, whose items are
+ * otherwise `any`.
  */
 export interface SourceJson {
 	modules?: Array<ModuleJsonInput>;
 }
 
 /**
- * A library, as two clean projections of its inputs: `pkg_json` (the curated,
- * publish-safe subset of `package.json`) and `source_json` (the `svelte-docinfo`
- * analysis). Both are raw data — every derived value (repo url, npm url,
- * `published`, the module/declaration hierarchy, …) is computed by the consumer
- * (fuz_ui's `Library` class), not stored here, so nothing can go stale.
+ * A library's package metadata and analyzed source. Derived values, such as its npm URL or whether
+ * it's published, aren't stored here, so they can't go stale. A consumer computes them, as fuz_ui's
+ * `Library` class does.
  */
 export interface LibraryJson {
 	pkg_json: PkgJson;
@@ -38,17 +31,11 @@ export interface LibraryJson {
 }
 
 /**
- * Builds a `LibraryJson` from a `package.json` and analyzed `modules`.
+ * Builds a `LibraryJson`, stripping `package_json` with `pkg_json_from_package_json`, so it can be
+ * a full `package.json`.
  *
- * Curates `package_json` to the publish-safe `PkgJson` subset via
- * `pkg_json_from_package_json`, so a full `package.json` (the common case from
- * gro's loader or a JSON import) is accepted and stripped, while an
- * already-curated `PkgJson` passes through unchanged.
- *
- * `keys` overrides the curated field set, and must match the `keys` passed to
- * the build-time strip (fuz_ui's `vite_plugin_pkg_json`): the re-strip here
- * drops any field not in `keys`, so a wider build-time list with the default
- * here would silently discard the extras. Pass the same shared list to both.
+ * @param keys - the fields of `package_json` to keep. When fuz_ui's `vite_plugin_pkg_json` was given
+ *   its own `keys`, pass the same list here: a field missing from either one is dropped silently.
  */
 export const library_json_from_modules = (
 	package_json: PackageJson,

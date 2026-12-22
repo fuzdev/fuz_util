@@ -4,8 +4,8 @@ import type { Flavored } from '@fuzdev/fuz_schema/schema.ts';
 import { strip_end, strip_start } from './string.ts';
 
 /**
- * Formats a URL by removing 'https://', 'www.', and trailing slashes.
- * Notably it does not remove 'http://', so the user can see that it's insecure.
+ * Shortens a URL for display by removing a leading `https://`, then a leading `www.`, and one
+ * trailing slash. An `http://` stays, so the user can see that it's insecure.
  */
 export const format_url = (url: string): string =>
 	strip_end(strip_start(strip_start(url, 'https://'), 'www.'), '/');

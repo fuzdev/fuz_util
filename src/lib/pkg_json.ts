@@ -1,14 +1,9 @@
 /**
- * The curated, publish-safe subset of `package.json`.
+ * The subset of `package.json` that is safe to publish: a package's identity, for client bundles and
+ * rendered pages, without its `scripts`, `dependencies`, and other config.
  *
- * `PkgJson` is the shape served by the `virtual:pkg.json` Vite module (see
- * fuz_ui's `vite_plugin_pkg_json`) and fed to `LibraryJson.pkg_json`. It
- * exists to keep the rest of `package.json` — `scripts`, `dependencies`,
- * `devDependencies`, `engines`, `files`, internal config — out of client
- * bundles and rendered output. The plugin strips to `pkg_json_keys` at build
- * time; `PkgJson` is `Pick`ed from the same list, so the runtime strip and the
- * type can't drift, and the type is strict (accessing a stripped field like
- * `pkg_json.scripts` is a compile error).
+ * `pkg_json_keys` decides both the `PkgJson` type and what `pkg_json_from_package_json` keeps by
+ * default. fuz_ui's `vite_plugin_pkg_json` serves the subset as the module `virtual:pkg.json`.
  *
  * @module
  */
@@ -16,10 +11,8 @@
 import type { PackageJson } from './package_json.ts';
 
 /**
- * The keys kept when stripping `package.json` down to a `PkgJson` — package
- * identity plus the Fuz extension fields (`tagline`, `glyph`, `logo`,
- * `logo_alt`). `exports` and `private` are kept because a consumer derives a
- * library's `published` status from them; everything omitted stays out of the client.
+ * The `package.json` fields that a `PkgJson` keeps. A field added here reaches client bundles.
+ * `version`, `private` and `exports` are needed by `package_is_published`.
  */
 export const pkg_json_keys = [
 	'name',
@@ -43,22 +36,11 @@ export type PkgJsonKey = (typeof pkg_json_keys)[number];
 export type PkgJson = Pick<PackageJson, PkgJsonKey>;
 
 /**
- * Picks the curated, publish-safe subset from a full `package.json`-shaped
- * object — the runtime counterpart of the `PkgJson` type, keyed off the same
- * `pkg_json_keys` so the strip and the type can't drift. Idempotent: an
- * already-curated `PkgJson` passes through unchanged.
+ * Copies the `keys` that are defined in `source`. A full `package.json` is also assignable to
+ * `PkgJson`, so the compiler won't notice one that skipped this.
  *
- * Use it at every boundary that feeds `package.json` into a `LibraryJson` so the
- * curation the type promises actually holds at runtime — otherwise the full
- * manifest rides along, typed as the subset (see fuz_ui's `vite_plugin_pkg_json`
- * for the parallel build-time strip).
- *
- * `keys` overrides the field set to keep — pass a wider list (typically
- * `` [...pkg_json_keys, 'keywords'] ``) to expose extra publish-safe fields.
- * The result is then a superset of `PkgJson`, so the extra fields stay
- * statically untyped; the same `keys` must reach `library_json_from_modules`
- * (and the consumer's `virtual:pkg.json` ambient type) for them to survive end
- * to end.
+ * @param keys - the fields to keep, `pkg_json_keys` by default. To add to them, pass
+ *   `` [...pkg_json_keys, 'keywords'] ``. An added field is in the result but not in its type.
  */
 export const pkg_json_from_package_json = (
 	source: PackageJson,

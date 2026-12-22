@@ -12,43 +12,59 @@ export type Hsl = [Hue, Saturation, Lightness];
  * Conversions return hues in [0, 360) and accept any angle.
  */
 export type Hue = Flavored<number, 'Hue'>;
-export type Saturation = Flavored<number, 'Saturation'>; // [0, 1]
-export type Lightness = Flavored<number, 'Lightness'>; // [0, 1]
+/** An HSL saturation, from 0 to 1. */
+export type Saturation = Flavored<number, 'Saturation'>;
+/** A lightness, from 0 to 1. */
+export type Lightness = Flavored<number, 'Lightness'>;
 
 export type Rgb = [Red, Green, Blue];
-export type Red = Flavored<number, 'Red'>; // [0, 255]
-export type Green = Flavored<number, 'Green'>; // [0, 255]
-export type Blue = Flavored<number, 'Blue'>; // [0, 255]
+/** A red component, from 0 to 255. */
+export type Red = Flavored<number, 'Red'>;
+/** A green component, from 0 to 255. */
+export type Green = Flavored<number, 'Green'>;
+/** A blue component, from 0 to 255. */
+export type Blue = Flavored<number, 'Blue'>;
 
 /**
- * Converts an RGB color to a hex color.
+ * Packs an RGB color into a `0xrrggbb` number. Each component must be an integer from 0 to 255.
+ * Another value can give a wrong number, with no error.
  */
 export const rgb_to_hex = (r: number, g: number, b: number): number => (r << 16) + (g << 8) + b;
 
-/**
- * Converts a hex color to an RGB color.
- */
+/** Unpacks a `0xrrggbb` number, the inverse of `rgb_to_hex`. */
 export const hex_to_rgb = (hex: number): Rgb => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 
+/**
+ * Parses a `#rrggbb` color, with or without the `#`. The alpha of `#rrggbbaa` is dropped. The digits
+ * aren't checked, so one that isn't hex gives `NaN` or a wrong component.
+ *
+ * @throws Error if there aren't 6 or 8 digits, so for the short `#rgb` too
+ */
 export const hex_string_to_rgb = (hex: string): Rgb => {
 	var h = hex[0] === '#' ? hex.substring(1) : hex;
 	if (h.length !== 6 && h.length !== 8) throw new Error('invalid hex string');
 	return [parseInt(h[0]! + h[1]!, 16), parseInt(h[2]! + h[3]!, 16), parseInt(h[4]! + h[5]!, 16)];
 };
 
+/** Formats a color as `#rrggbb`. Each component must be an integer from 0 to 255. */
 export const rgb_to_hex_string = (r: number, g: number, b: number): string =>
 	'#' + to_hex_component(r) + to_hex_component(g) + to_hex_component(b);
 
+/**
+ * The two hex digits of an integer from 0 to 255. Another value gives malformed text and no error:
+ * `12.5` is `c.8`.
+ */
 export const to_hex_component = (v: number): string => {
 	var h = v.toString(16);
 	return h.length === 1 ? '0' + h : h;
 };
 
 /**
- * Converts an RGB color value to HSL. Conversion formula
- * adapted from http://wikipedia.org/wiki/HSL_color_space.
- * Values r/g/b are in the range [0,255] and
- * returns h in degrees [0,360) and s/l in the range [0,1].
+ * Converts RGB components in [0, 255] to a hue in degrees and a saturation and lightness in [0, 1].
+ * The saturation and lightness are rounded to two decimals, so `hsl_to_rgb` may not give back the
+ * same color. A gray has a hue of 0.
+ *
+ * @see https://wikipedia.org/wiki/HSL_color_space for the formula
  */
 export const rgb_to_hsl = (r: number, g: number, b: number): Hsl => {
 	var r2 = r / 255;
@@ -80,10 +96,10 @@ export const rgb_to_hsl = (r: number, g: number, b: number): Hsl => {
 };
 
 /**
- * Converts an HSL color value to RGB. Conversion formula
- * adapted from http://wikipedia.org/wiki/HSL_color_space.
- * Value h is in degrees (any angle, wrapped), s/l are in the range [0,1],
- * and returns r/g/b in the range [0,255].
+ * Converts a hue in degrees, at any angle, and a saturation and lightness in [0, 1] to RGB
+ * components, integers in [0, 255].
+ *
+ * @see https://wikipedia.org/wiki/HSL_color_space for the formula
  */
 export const hsl_to_rgb = (h: Hue, s: Saturation, l: Lightness): Rgb => {
 	var r: number, g: number, b: number;
@@ -100,9 +116,7 @@ export const hsl_to_rgb = (h: Hue, s: Saturation, l: Lightness): Rgb => {
 	return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
 };
 
-/**
- * The HSL-to-RGB channel helper, with the hue `t` as a fraction of a turn.
- */
+/** The HSL-to-RGB channel helper, with the hue `t` as a fraction of a turn. */
 export const hue_to_rgb_component = (p: number, q: number, t: number): number => {
 	var t2 = t < 0 ? t + 1 : t > 1 ? t - 1 : t;
 	if (t2 < 1 / 6) return p + (q - p) * 6 * t2;
@@ -121,6 +135,7 @@ export const hsl_to_hex_string = (h: Hue, s: Saturation, l: Lightness): string =
 	return rgb_to_hex_string(rgb[0], rgb[1], rgb[2]);
 };
 
+/** Formats a color as CSS like `hsl(120 50% 50%)`, with each part rounded to a whole number. */
 export const hsl_to_string = (h: Hue, s: Saturation, l: Lightness): string =>
 	`hsl(${Math.round(h)} ${Math.round(s * 100)}% ${Math.round(l * 100)}%)`;
 
@@ -131,13 +146,19 @@ export const hex_string_to_hsl = (hex: string): Hsl => {
 
 const HSL_STRING_MATCHER = /^(hsl\()?\s*(\d+),?\s*(\d+)%,?\s*(\d+)%/;
 
+/**
+ * Parses `hsl(120 50% 50%)`, also with commas or without the `hsl(`, but not `hsla(`. The numbers must be whole and
+ * unsigned, and the hue has no unit. Whatever follows the lightness is ignored, an alpha included.
+ *
+ * @throws Error if the text doesn't match
+ */
 export const parse_hsl_string = (hsl: string): Hsl => {
 	var match = HSL_STRING_MATCHER.exec(hsl);
 	if (!match) throw new Error('invalid HSL string');
 	return [Number(match[2]), Number(match[3]) / 100, Number(match[4]) / 100];
 };
 
-// decimal only, so `Number`'s hex/binary/octal forms like `0x10` are rejected
+/** Decimal only, so `Number`'s hex/binary/octal forms like `0x10` are rejected. */
 const HUE_STRING_MATCHER = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:deg)?\s*$/iu;
 
 /**

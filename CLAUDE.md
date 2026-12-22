@@ -91,7 +91,7 @@ fuz_util is a **foundational utility library**:
 
 - `async.ts` - async utilities (wait, concurrent operations, Deferred pattern)
 - `time.ts` - high-resolution timing, measurement, and formatting
-- `throttle.ts` - throttle/debounce with configurable edge behavior
+- `throttle.ts` - throttle with configurable edge behavior
 - `timings.ts` - performance timing
 
 Key exports: `map_concurrent`, `each_concurrent` (concurrency-limited async),
@@ -209,8 +209,8 @@ See `docs/benchmark.md` for full documentation.
 - `maths.ts` - math helpers
 - `counter.ts` - counter utilities
 - `dom.ts` - DOM utilities (isomorphic)
-- `deep_equal.ts` - deep equality with security features (constructor comparison,
-  prototype pollution protection)
+- `deep_equal.ts` - deep equality that also compares constructors, so `{}`
+  isn't `[]`
 - `function.ts` - function utilities (`noop`, `identity`, Thunk pattern)
 - `regexp.ts` - regex helpers
 - `url.ts` - URL utilities; `Url` is a `@fuzdev/fuz_schema` schema that checks the

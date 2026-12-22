@@ -1,12 +1,4 @@
-/*
-
-These are convenient global types that can be used in both library and user code.
-It probably makes more sense to give this file a `.d.ts` extension,
-but that complicates the build because TypeScript does not output them.
-
-TODO probably make this `.d.ts` when we make a proper build process
-
-*/
+// TODO maybe make this a `.d.ts`, once the build outputs them
 
 export type ClassConstructor<TInstance, TArgs extends Array<any> = Array<any>> = new (
 	...args: TArgs
@@ -48,6 +40,7 @@ export type PartialValues<T> = {
 	[P in keyof T]: Partial<T[P]>;
 };
 
+/** The properties `K` of `T` with `readonly` removed. Any others are left out. */
 export type Assignable<T, K extends keyof T = keyof T> = {
 	-readonly [P in K]: T[P];
 };

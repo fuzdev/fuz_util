@@ -9,10 +9,12 @@ export class UnreachableError extends Error {
 }
 
 /**
- * Beyond terseness, this is useful because `throw` is not an expression,
- * and therefore can't be used in places like Svelte markup without a workaround,
- * at least until this proposal is accepted and widely available:
- * https://github.com/tc39/proposal-throw-expressions
+ * Throws an `UnreachableError`. In the last branch of an exhaustive match it makes a case left
+ * unhandled a type error, since `value` is then not `never`.
+ *
+ * Unlike a `throw` statement it's an expression, so it works in places like Svelte markup.
+ *
+ * @see https://github.com/tc39/proposal-throw-expressions
  */
 export const unreachable: (value: never, message?: string) => asserts value is never = (
 	value,

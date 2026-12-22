@@ -1,21 +1,11 @@
-/**
- * Does nothing when called.
- */
 export const noop: (...args: Array<any>) => any = () => {};
 
-/**
- * Async function that returns a resolved promise.
- */
+/** Returns `resolved`, the same promise on every call. */
 export const noop_async: (...args: Array<any>) => Promise<any> = () => resolved;
 
-/**
- * A singleton resolved `Promise`.
- */
+/** A shared `Promise` resolved with `undefined`. */
 export const resolved = Promise.resolve();
 
-/**
- * Returns the first arg.
- */
 export const identity = <T>(t: T): T => t;
 
 /**
@@ -25,8 +15,8 @@ export const identity = <T>(t: T): T => t;
 export type Thunk<T> = () => T;
 
 /**
- * Returns the result of calling `value` if it's a function,
- * otherwise it's like the `identity` function and passes it through.
+ * Returns `value`, or the result of calling it if it's a function. So a function meant as the value
+ * itself has to be wrapped in a `Thunk`.
  */
 export const unthunk = <T>(value: T | Thunk<T>): T =>
 	typeof value === 'function' ? (value as any)() : value;

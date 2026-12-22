@@ -1,16 +1,21 @@
 /**
- * Deep equality comparison that checks both structure and type.
+ * Whether two values have the same type and the same contents, at every depth. Objects must have the
+ * same `constructor`, so `{}` equals neither `[]` nor `Object.create(null)`, and then the same
+ * enumerable own properties. Symbol keys are ignored, as are extra properties on an array.
  *
- * Key behaviors:
+ * - Primitives compare by `Object.is`: `NaN` equals `NaN`, and `0` isn't `-0`. The items of typed
+ *   arrays compare by `===`, where it's the reverse.
+ * - Promises are equal only to themselves.
+ * - A `Map`'s keys and a `Set`'s items are matched by identity when they are objects, and a `Map`'s
+ *   values are compared deeply. The order of entries doesn't matter.
+ * - An `Error` compares by `message`, `name` and enumerable own properties. A `cause` given to its
+ *   constructor isn't enumerable, so it isn't compared.
  *
- * - Compares by constructor to prevent type confusion (security: `{}` ≠ `[]`, `{}` ≠ `new Map()`, `new ClassA()` ≠ `new ClassB()`)
- * - Prevents asymmetry bugs: `deep_equal(a, b)` always equals `deep_equal(b, a)`
- * - Compares only enumerable own properties (ignores prototypes, symbols, non-enumerable)
- * - Special handling for: Date (timestamp), Number/Boolean (boxed primitives), Error (message/name + enumerable own properties)
- * - Promises always return false (cannot be meaningfully compared)
- * - Maps/Sets compare by reference for object keys/values
+ * Any other object is compared by its enumerable own properties alone, even when its contents are
+ * elsewhere. So two different `URL`s are equal, and so are two different instances of a subclass of
+ * `Map`.
  *
- * @returns true if deeply equal, false otherwise
+ * Comparing two objects that contain themselves can overflow the stack.
  */
 export const deep_equal = (a: unknown, b: unknown): boolean => {
 	if (Object.is(a, b)) return true;
@@ -36,7 +41,7 @@ export const deep_equal = (a: unknown, b: unknown): boolean => {
 
 	if (a === null || b === null) return false;
 
-	// Constructor equality check prevents type confusion and ensures symmetry
+	// Constructor equality check prevents type confusion
 	// This means: {} ≠ [], {} ≠ new Map(), new ClassA() ≠ new ClassB()
 	// Security: prevents structural type confusion in equality checks
 	// Cache constructor for reuse in subsequent checks (avoids repeated property access)
@@ -130,7 +135,7 @@ export const deep_equal = (a: unknown, b: unknown): boolean => {
 	}
 
 	// Error objects: compare message + name (non-enumerable) then fall through
-	// to check enumerable own properties (e.g., .code, .cause).
+	// to check enumerable own properties (e.g., an assigned .code).
 	// Uses instanceof to handle subclasses (TypeError, RangeError, etc.) consistently.
 	if (a instanceof Error) {
 		if (a.message !== (b as Error).message) return false;
@@ -143,7 +148,7 @@ export const deep_equal = (a: unknown, b: unknown): boolean => {
 		return false;
 	}
 
-	// Plain objects: compare enumerable own properties
+	// Everything else: compare enumerable own properties
 	const a_keys = Object.keys(a!);
 	const a_keys_length = a_keys.length;
 	if (a_keys_length !== Object.keys(b!).length) return false;
