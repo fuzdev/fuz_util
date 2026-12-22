@@ -1,5 +1,8 @@
 /**
- * Benchmarking library.
+ * Measures how long functions take and compares them: add tasks to a `Benchmark`, run it,
+ * and format the results.
+ *
+ * @see `docs/benchmark.md` for a guide
  *
  * @example
  * ```ts
@@ -44,19 +47,15 @@ import type {
 const DEFAULT_DURATION_MS = 1000;
 const DEFAULT_WARMUP_ITERATIONS = 10;
 const DEFAULT_COOLDOWN_MS = 100;
-// 30 (not 10) so Welch's-t DOF approximation is stable on the floor case
-// — a slow function that hits `min_iterations` exactly on both baseline and
-// current sides. At n=10 the DOF is noisy and a single tail outlier can swing
-// the p-value across the significance threshold; the system would then report
-// "regression" with confidence the math doesn't support. 30 is the standard
-// "central limit theorem starts behaving" sample size for this kind of test.
+/**
+ * 30 and not 10, so that a slow task that stops at this floor has the samples to show a real
+ * difference. In a simulation of normally distributed timings with a standard deviation of
+ * 20% of each side's own mean, `benchmark_stats_compare` found a 25% slowdown significant
+ * about 99% of the time at 30 samples and 65% at 10.
+ */
 const DEFAULT_MIN_ITERATIONS = 30;
 const DEFAULT_MAX_ITERATIONS = 100_000;
 
-/**
- * Validate benchmark configuration.
- * @throws Error if configuration values are out of range or `min_iterations` exceeds `max_iterations`
- */
 const validate_config = (config: BenchmarkConfig): void => {
 	if (config.duration_ms !== undefined && config.duration_ms <= 0) {
 		throw new Error(`duration_ms must be positive, got ${config.duration_ms}`);
@@ -87,12 +86,9 @@ const validate_config = (config: BenchmarkConfig): void => {
 };
 
 /**
- * Validate a task's per-task time-budget overrides against the already-resolved
- * suite config. Cross-field min/max is checked using effective values (task
- * field if set, otherwise suite default) so that e.g. a task raising
- * `min_iterations` past the suite's `max_iterations` errors at `add()` time.
- *
- * @throws Error if any override is out of range or effective min exceeds effective max
+ * Checks a task's overrides. When it sets either iteration limit, the two are compared with
+ * the suite's value standing in for the other, so raising `min_iterations` past the suite's
+ * `max_iterations` throws.
  */
 const validate_task = (
 	task: BenchmarkTask,
@@ -130,21 +126,15 @@ const validate_task = (
 };
 
 /**
- * Warmup function by running it multiple times.
- * Detects whether the function is async based on return value.
+ * Calls `fn` repeatedly to warm up the JIT and caches before it's measured, and finds out
+ * whether its calls need to be awaited.
  *
- * When no `async_hint` is provided, at least one detection iteration runs even
- * if `iterations` is 0 — otherwise async detection would be impossible and
- * async functions would have their returned promises leaked as unhandled.
+ * Without `async_hint` the first call decides, by whether it returns a promise. So `fn` is
+ * called once even when `iterations` is 0.
  *
- * @param fn - function to warmup (sync or async)
- * @param async_hint - if provided, use this instead of detecting
- * @returns whether the function is async
- *
- * @example
- * ```ts
- * const is_async = await benchmark_warmup(() => expensive_operation(), 10);
- * ```
+ * @param async_hint - used and returned in place of the detected value. When false, promises
+ *   that `fn` returns aren't awaited.
+ * @returns whether to await the calls
  */
 export const benchmark_warmup = async (
 	fn: () => unknown,
@@ -165,8 +155,7 @@ export const benchmark_warmup = async (
 
 	// Detect on first iteration. Force at least one call even if iterations=0,
 	// otherwise async fns are silently misclassified as sync (timings would
-	// measure only the synchronous prelude, and the returned promise would
-	// leak as unhandled).
+	// measure only the synchronous prelude, and a rejection would go unhandled).
 	const total = iterations < 1 ? 1 : iterations;
 	let detected_async = false;
 	for (let i = 0; i < total; i++) {
@@ -182,7 +171,7 @@ export const benchmark_warmup = async (
 };
 
 /**
- * Benchmark class for measuring and comparing function performance.
+ * A suite of tasks to measure one after another, and the results of its last run.
  */
 export class Benchmark {
 	readonly #config: Required<Omit<BenchmarkConfig, 'on_iteration' | 'on_task_complete'>> &
@@ -190,6 +179,10 @@ export class Benchmark {
 	readonly #tasks: Array<BenchmarkTask> = [];
 	#results: Array<BenchmarkResult> = [];
 
+	/**
+	 * @throws Error if a value in `config` is out of range, or `min_iterations` is above
+	 * `max_iterations`
+	 */
 	constructor(config: BenchmarkConfig = {}) {
 		validate_config(config);
 		this.#config = {
@@ -205,11 +198,12 @@ export class Benchmark {
 	}
 
 	/**
-	 * Add a benchmark task.
-	 * @param name - task name or full task object
-	 * @param fn - Function to benchmark (if name is string). Return values are ignored.
-	 * @returns this `Benchmark` instance for chaining
-	 * @throws Error if a task with the same name already exists, or if `fn` is missing when `name` is a string
+	 * Adds a task, as a name and a function or as a `BenchmarkTask` with more options.
+	 *
+	 * A task's `max_iterations` can't be below the suite's `min_iterations`, 30 by default,
+	 * unless the task lowers `min_iterations` too.
+	 *
+	 * @throws Error if the suite has a task with this name, or an option is out of range
 	 *
 	 * @example
 	 * ```ts
@@ -247,19 +241,7 @@ export class Benchmark {
 		return this;
 	}
 
-	/**
-	 * Remove a benchmark task by name.
-	 * @returns this `Benchmark` instance for chaining
-	 * @throws Error if task with given name doesn't exist
-	 *
-	 * @example
-	 * ```ts
-	 * bench.add('task1', () => fn1());
-	 * bench.add('task2', () => fn2());
-	 * bench.remove('task1');
-	 * // Only task2 remains
-	 * ```
-	 */
+	/** @throws Error if the suite has no task with this name */
 	remove(name: string): this {
 		const index = this.#tasks.findIndex((t) => t.name === name);
 		if (index === -1) {
@@ -270,15 +252,16 @@ export class Benchmark {
 	}
 
 	/**
-	 * Run all benchmark tasks.
+	 * Runs the tasks one at a time, in the order they were added, and replaces the results of
+	 * the run before. When a task throws, this rejects with its error, the tasks after it
+	 * don't run, and `results` has the ones that finished.
 	 *
-	 * Tasks execute in `add()` order. The first task runs against a colder
-	 * runtime than subsequent ones (uncompiled JS, cold caches) — a
-	 * property of in-process benchmarking that matters more when an early
-	 * task has aggressive overrides like low `warmup_iterations` or
-	 * `min_iterations`. If first-position bias is a concern, put a
-	 * throwaway warm-up task first, or call `run()` twice and use the
-	 * second result set.
+	 * The tasks share a process, so code they have in common is still cold for the first of
+	 * them. That can raise its mean, mostly when it takes few samples with little warmup. To
+	 * avoid it, add a throwaway task first, or run twice and use the second results.
+	 *
+	 * @returns the array that `table` and the other formatters read, so sorting it in place
+	 *   changes the order they print. `results` returns a copy.
 	 */
 	async run(): Promise<Array<BenchmarkResult>> {
 		this.#results = [];
@@ -308,13 +291,9 @@ export class Benchmark {
 		return this.#results;
 	}
 
-	/**
-	 * Run a single benchmark task.
-	 * @throws Error if the task fails during setup, warmup, or measurement
-	 */
 	async #run_task(task: BenchmarkTask): Promise<BenchmarkResult> {
-		// Per-task overrides shadow the suite config. Validation at `add()` time
-		// guarantees effective min_iterations <= effective max_iterations.
+		// Per-task overrides shadow the suite config. The minimum can exceed the maximum,
+		// as when a suite sets only `max_iterations: 10`. The loops below stop at the maximum.
 		const duration_ms = task.duration_ms ?? this.#config.duration_ms;
 		const warmup_iterations = task.warmup_iterations ?? this.#config.warmup_iterations;
 		const min_iterations = task.min_iterations ?? this.#config.min_iterations;
@@ -402,7 +381,7 @@ export class Benchmark {
 		}
 
 		// Right-size: `length =` doesn't reliably shrink V8's backing store, so
-		// we copy into a packed array and let the over-allocated original GC.
+		// we copy and let the over-allocated original GC.
 		const trimmed_timings = timings_ns.slice(0, timing_count);
 
 		const suite_end_ns = timer.now();
@@ -428,14 +407,14 @@ export class Benchmark {
 	}
 
 	/**
-	 * Format results as an ASCII table with percentiles, min/max, and relative performance.
+	 * The results as a text table, or one table per group (`benchmark_format_table`,
+	 * `benchmark_format_table_grouped`).
 	 *
 	 * @example
 	 * ```ts
-	 * // Standard table
 	 * console.log(bench.table());
 	 *
-	 * // Grouped by category
+	 * // one table per group
 	 * console.log(bench.table({
 	 *   groups: [
 	 *     { name: 'FAST PATHS', filter: (r) => r.name.includes('fast') },
@@ -451,16 +430,14 @@ export class Benchmark {
 	}
 
 	/**
-	 * Format results as a Markdown table.
-	 * @param options - formatting options (groups for organized output with optional baselines)
-	 * @returns formatted markdown string
+	 * The results as a Markdown table, or one table per group (`benchmark_format_markdown`,
+	 * `benchmark_format_markdown_grouped`).
 	 *
 	 * @example
 	 * ```ts
-	 * // Standard table
 	 * console.log(bench.markdown());
 	 *
-	 * // Grouped by category with custom baseline
+	 * // one table per group, the first compared against a chosen task
 	 * console.log(bench.markdown({
 	 *   groups: [
 	 *     { name: 'Format', filter: (r) => r.name.startsWith('format/'), baseline: 'format/prettier' },
@@ -475,69 +452,31 @@ export class Benchmark {
 			: benchmark_format_markdown(this.#results);
 	}
 
-	/**
-	 * Format results as JSON.
-	 * @param options - formatting options (pretty, include_timings)
-	 * @returns JSON string
-	 */
+	/** The results as JSON (`benchmark_format_json`). */
 	json(options?: BenchmarkFormatJsonOptions): string {
 		return benchmark_format_json(this.#results, options);
 	}
 
-	/**
-	 * Get the benchmark results.
-	 * @returns shallow copy of the results array (prevents external mutation)
-	 */
+	/** The results of the last run, in a new array. It's empty before the first run. */
 	results(): Array<BenchmarkResult> {
 		return [...this.#results];
 	}
 
-	/**
-	 * Check if the benchmark has been run and has results.
-	 * @returns true if results are available
-	 *
-	 * @example
-	 * ```ts
-	 * if (bench.has_results) {
-	 *   console.log(bench.table());
-	 * }
-	 * ```
-	 */
 	get has_results(): boolean {
 		return this.#results.length > 0;
 	}
 
-	/**
-	 * Get results as a map for convenient lookup by task name.
-	 * @returns fresh `Map` of task name to benchmark result (prevents external mutation)
-	 *
-	 * @example
-	 * ```ts
-	 * const results_map = bench.results_by_name();
-	 * const slugify_result = results_map.get('slugify');
-	 * if (slugify_result) {
-	 *   console.log(`slugify: ${slugify_result.stats.ops_per_second} ops/sec`);
-	 * }
-	 * ```
-	 */
 	results_by_name(): Map<string, BenchmarkResult> {
 		return new Map(this.#results.map((r) => [r.name, r]));
 	}
 
-	/**
-	 * Reset the benchmark results.
-	 * Keeps tasks intact so benchmarks can be rerun.
-	 * @returns this `Benchmark` instance for chaining
-	 */
+	/** Drops the results and keeps the tasks. */
 	reset(): this {
 		this.#results = [];
 		return this;
 	}
 
-	/**
-	 * Clear everything (results and tasks).
-	 * @returns this `Benchmark` instance for chaining
-	 */
+	/** Drops the results and the tasks. */
 	clear(): this {
 		this.#results = [];
 		this.#tasks.length = 0;
@@ -545,15 +484,15 @@ export class Benchmark {
 	}
 
 	/**
-	 * Get a quick text summary of the fastest task.
-	 * @returns human-readable summary string
+	 * The fastest and slowest tasks and the ratio between them, as three lines of text. With
+	 * a single result it's the first line alone.
 	 *
 	 * @example
 	 * ```ts
 	 * console.log(bench.summary());
-	 * // "Fastest: slugify_v2 (1,285,515.00 ops/sec, 786.52ns per op)"
-	 * // "Slowest: slugify (252,955.00 ops/sec, 3.95μs per op)"
-	 * // "Speed difference: 5.08x"
+	 * // Fastest: slugify_v2 (1,285,347.04 ops/sec, 0.78μs per op)
+	 * // Slowest: slugify (252,972.43 ops/sec, 3.95μs per op)
+	 * // Speed difference: 5.08x
 	 * ```
 	 */
 	summary(): string {

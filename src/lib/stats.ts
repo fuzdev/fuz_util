@@ -1,6 +1,6 @@
 /**
- * Statistical analysis utilities.
- * Pure functions with zero dependencies - can be used standalone for any data analysis.
+ * Statistics over arrays of numbers: summaries, outlier detection, confidence intervals,
+ * and t-tests. No function changes the array it's given.
  *
  * @module
  */
@@ -9,24 +9,23 @@
 const DEFAULT_IQR_MULTIPLIER = 1.5;
 const DEFAULT_MAD_Z_SCORE_THRESHOLD = 3.5;
 const DEFAULT_MAD_Z_SCORE_EXTREME = 5.0;
-const DEFAULT_MAD_CONSTANT = 0.6745; // For normal distribution approximation
+/**
+ * The 75th percentile of the standard normal distribution, which puts the modified z-score
+ * on the scale of standard deviations for normal data.
+ */
+const DEFAULT_MAD_CONSTANT = 0.6745;
 const DEFAULT_OUTLIER_RATIO_HIGH = 0.3;
 const DEFAULT_OUTLIER_RATIO_EXTREME = 0.4;
 const DEFAULT_OUTLIER_KEEP_RATIO = 0.8;
 const DEFAULT_MIN_SAMPLE_SIZE = 3;
 
-/**
- * Calculate the mean (average) of an array of numbers.
- */
+/** The arithmetic mean, or NaN for an empty array. */
 export const stats_mean = (values: ReadonlyArray<number>): number => {
 	if (values.length === 0) return NaN;
 	return values.reduce((sum, val) => sum + val, 0) / values.length;
 };
 
-/**
- * Calculate the median of an array of numbers.
- * NaN values are filtered out before computing.
- */
+/** The median, ignoring NaN values. It's NaN when there are no others. */
 export const stats_median = (values: ReadonlyArray<number>): number => {
 	const valid = values.filter((v) => !Number.isNaN(v));
 	if (valid.length === 0) return NaN;
@@ -39,6 +38,8 @@ export const stats_median = (values: ReadonlyArray<number>): number => {
  * Calculate the population standard deviation of an array of numbers
  * (divides by n). For a sample standing in for a larger population, as with
  * timings, use `stats_std_dev_sample`.
+ *
+ * @param mean - the mean of `values`, when already computed
  */
 export const stats_std_dev = (values: ReadonlyArray<number>, mean?: number): number => {
 	if (values.length === 0) return NaN;
@@ -52,7 +53,6 @@ export const stats_std_dev = (values: ReadonlyArray<number>, mean?: number): num
  * correction (divides by n - 1). This is the estimator a t-based confidence
  * interval and Welch's t-test expect.
  *
- * @param values - the sample
  * @param mean - the sample's mean, when already computed
  * @returns the sample standard deviation, or NaN for fewer than two values
  */
@@ -64,7 +64,9 @@ export const stats_std_dev_sample = (values: ReadonlyArray<number>, mean?: numbe
 };
 
 /**
- * Calculate the variance of an array of numbers.
+ * The population variance (divides by n), the square of `stats_std_dev`.
+ *
+ * @param mean - the mean of `values`, when already computed
  */
 export const stats_variance = (values: ReadonlyArray<number>, mean?: number): number => {
 	if (values.length === 0) return NaN;
@@ -73,10 +75,14 @@ export const stats_variance = (values: ReadonlyArray<number>, mean?: number): nu
 };
 
 /**
- * Calculate a percentile of an array of numbers using linear interpolation.
- * Uses the "R-7" method (default in R, NumPy, Excel) which interpolates between
- * data points for more accurate percentile estimates, especially with smaller samples.
- * @param p - percentile (0-1, e.g., 0.95 for 95th percentile)
+ * A percentile, interpolated linearly between the two nearest values (the "R-7" method,
+ * the default in R and NumPy). It's NaN for an empty array.
+ *
+ * NaN values aren't ignored as they are by `stats_median`: one in the array can give a
+ * wrong result that looks valid, so filter them out first.
+ *
+ * @param p - a fraction from 0 to 1, so 0.95 for the 95th percentile. Values outside that
+ *   range aren't rejected, and usually give NaN or undefined.
  */
 export const stats_percentile = (values: ReadonlyArray<number>, p: number): number => {
 	if (values.length === 0) return NaN;
@@ -99,19 +105,15 @@ export const stats_percentile = (values: ReadonlyArray<number>, p: number): numb
 	return sorted[lower]! + fraction * (sorted[upper]! - sorted[lower]!);
 };
 
-/**
- * Calculate the coefficient of variation (CV).
- * CV = standard deviation / mean, expressed as a ratio.
- * Useful for comparing relative variability between datasets.
- */
+/** The coefficient of variation, `std_dev / mean`. It's NaN when the mean is 0. */
 export const stats_cv = (mean: number, std_dev: number): number => {
 	if (mean === 0) return NaN;
 	return std_dev / mean;
 };
 
 /**
- * Calculate min and max values.
- * NaN values are ignored.
+ * The smallest and largest values, ignoring NaN. Both are NaN when no value is left, and also
+ * when every value left is `Infinity`.
  */
 export const stats_min_max = (values: ReadonlyArray<number>): { min: number; max: number } => {
 	if (values.length === 0) return { min: NaN, max: NaN };
@@ -151,16 +153,14 @@ export const stats_ratio_deviation = (ratio: number): number => {
 };
 
 /**
- * Deviation figures over pairs of values that measure the same thing.
+ * Deviation figures over pairs of values that measure the same thing, as fractions: 0.05
+ * is 5%.
  */
 export interface StatsPairwiseDeviation {
 	/** How many pairs the figures are taken over. */
 	pairs: number;
-	/** The median deviation. */
 	median: number;
-	/** The 95th percentile deviation. */
 	p95: number;
-	/** The largest deviation. */
 	max: number;
 }
 
@@ -171,7 +171,6 @@ export interface StatsPairwiseDeviation {
  * compared with each other. A value that is not a positive finite number is
  * skipped, and so is a pair whose ratio overflows.
  *
- * @param groups - each group's repeated measurements
  * @returns the figures over every pair, or null when there is no usable pair
  */
 export const stats_pairwise_deviation = (
@@ -200,29 +199,33 @@ export const stats_pairwise_deviation = (
 	};
 };
 
-/**
- * Result from outlier detection.
- */
 export interface StatsOutlierResult {
-	/** Values after removing outliers */
+	/** The values kept. This can be the input array itself, so copy it before changing it. */
 	cleaned: Array<number>;
-	/** Detected outlier values */
 	outliers: Array<number>;
 }
 
-/**
- * Configuration options for IQR outlier detection.
- */
 export interface StatsOutliersIqrOptions {
-	/** Multiplier for IQR bounds (default: 1.5) */
+	/**
+	 * How far below the first quartile or above the third a value must be to count as an
+	 * outlier, as a multiple of the IQR.
+	 * @default 1.5
+	 */
 	iqr_multiplier?: number;
-	/** Minimum sample size to perform outlier detection (default: 3) */
+	/**
+	 * With fewer values than this, none counts as an outlier.
+	 * @default 3
+	 */
 	min_sample_size?: number;
 }
 
 /**
- * Detect outliers using the IQR (Interquartile Range) method.
- * Values outside [Q1 - multiplier*IQR, Q3 + multiplier*IQR] are considered outliers.
+ * Separates outliers from the other values by the IQR (interquartile range) method: an
+ * outlier is more than `iqr_multiplier` times the IQR outside the quartiles.
+ *
+ * When the two quartiles are equal, nothing counts as an outlier, however far off it is.
+ * When a quarter or more of the values are far off on the same side, the quartiles shift
+ * toward them and they can be missed. `stats_outliers_mad` tolerates more of them.
  */
 export const stats_outliers_iqr = (
 	values: Array<number>,
@@ -261,33 +264,61 @@ export const stats_outliers_iqr = (
 	return { cleaned, outliers };
 };
 
-/**
- * Configuration options for MAD outlier detection.
- */
 export interface StatsOutliersMadOptions {
-	/** Modified Z-score threshold for outlier detection (default: 3.5) */
+	/**
+	 * The modified z-score above which a value counts as an outlier.
+	 * @default 3.5
+	 */
 	z_score_threshold?: number;
-	/** Extreme Z-score threshold when too many outliers detected (default: 5.0) */
+	/**
+	 * The threshold used instead when `z_score_threshold` makes outliers of more than
+	 * `outlier_ratio_high` of the values.
+	 * @default 5
+	 */
 	z_score_extreme?: number;
-	/** MAD constant for normal distribution (default: 0.6745) */
+	/**
+	 * Scales the modified z-score. The default makes it comparable to a number of standard
+	 * deviations for normal data.
+	 * @default 0.6745
+	 */
 	mad_constant?: number;
-	/** Ratio threshold to switch to extreme mode (default: 0.3) */
+	/**
+	 * The fraction of values that may be outliers before `z_score_extreme` is used.
+	 * @default 0.3
+	 */
 	outlier_ratio_high?: number;
-	/** Ratio threshold to switch to keep-closest mode (default: 0.4) */
+	/**
+	 * The fraction of values that may be outliers at `z_score_extreme` before
+	 * `outlier_keep_ratio` decides instead.
+	 * @default 0.4
+	 */
 	outlier_ratio_extreme?: number;
-	/** Ratio of values to keep in keep-closest mode (default: 0.8) */
+	/**
+	 * The fraction of values to keep, the ones closest to the median, when even
+	 * `z_score_extreme` makes outliers of more than `outlier_ratio_extreme` of them.
+	 * @default 0.8
+	 */
 	outlier_keep_ratio?: number;
-	/** Minimum sample size to perform outlier detection (default: 3) */
+	/**
+	 * With fewer values than this, none counts as an outlier.
+	 * @default 3
+	 */
 	min_sample_size?: number;
-	/** Options to pass to IQR fallback when MAD is zero */
+	/** Passed to `stats_outliers_iqr` when it's used because the MAD is zero. */
 	iqr_options?: StatsOutliersIqrOptions;
 }
 
 /**
- * Detect outliers using the MAD (Median Absolute Deviation) method.
- * More robust than IQR for skewed distributions.
- * Uses modified Z-score: |0.6745 * (x - median) / MAD|
- * Values with modified Z-score > threshold are considered outliers.
+ * Separates outliers from the other values by the modified z-score,
+ * `0.6745 * |x - median| / MAD`, where the MAD is the median absolute deviation: the median
+ * distance from the median.
+ *
+ * When too many values count as outliers, a higher threshold is tried, and after that a
+ * fixed fraction is kept (`StatsOutliersMadOptions`).
+ *
+ * When more than half of the values are the same, the MAD is zero and `stats_outliers_iqr`
+ * is used. If the quartiles are equal too, no outlier is found: of five 5s and a 1000, all
+ * are kept.
  */
 export const stats_outliers_mad = (
 	values: Array<number>,
@@ -363,13 +394,16 @@ export const stats_outliers_mad = (
 	return { cleaned, outliers };
 };
 
-// two-sided 95% Student's t critical values for df 1-30, rounded up to three decimals
+/**
+ * Two-sided 95% critical values of Student's t for df 1 to 30, rounded up to three decimals.
+ * Rounding to nearest would put some below the true value.
+ */
 const T_CRITICAL_95_LOW = [
 	12.707, 4.303, 3.183, 2.777, 2.571, 2.447, 2.365, 2.307, 2.263, 2.229, 2.201, 2.179, 2.161, 2.145,
 	2.132, 2.12, 2.11, 2.101, 2.094, 2.086, 2.08, 2.074, 2.069, 2.064, 2.06, 2.056, 2.052, 2.049,
 	2.046, 2.043
 ];
-// [df, t] beyond the low table, rounded up likewise, ending at the normal limit
+/** `[df, t]` from the end of the low table to the normal limit, rounded up likewise. */
 const T_CRITICAL_95_HIGH: ReadonlyArray<readonly [number, number]> = [
 	[30, 2.043],
 	[40, 2.022],
@@ -381,11 +415,11 @@ const T_CRITICAL_95_HIGH: ReadonlyArray<readonly [number, number]> = [
 /**
  * Two-sided 95% critical value of Student's t distribution: the multiple of the
  * standard error a 95% confidence interval spans on each side of the mean.
- * A table gives whole df up to 30 and 40, 60, and 120, each rounded up to three
- * decimals. Between table points, and for fractional df such as Welch's, it
- * interpolates linearly in 1 / df. t is convex in 1 / df, so the interpolation
- * lands above the true value, well above it under df 3. The value is never
- * below the true one, so an interval is never narrower than it should be.
+ *
+ * It's interpolated from a table and never below the true value, so an interval is never
+ * narrower than it should be. For whole df it's less than 0.001 too high. For fractional
+ * df, such as Welch's, it's up to 0.012 too high above df 3, 0.06 between 2 and 3, and 1.33
+ * between 1 and 2.
  *
  * @param df - degrees of freedom, at least 1
  * @returns the critical value, 1.96 for infinite df, or NaN when `df` is below 1 or NaN
@@ -406,14 +440,12 @@ export const stats_t_critical_95 = (df: number): number => {
 		[hi_df, hi_t] = T_CRITICAL_95_HIGH[i]!;
 		if (df === hi_df) return hi_t;
 	}
-	// fraction of the way from the upper point back to the lower one, in 1 / df
+	// Fraction of the way from the upper point back to the lower one, in 1 / df. t is convex
+	// in 1 / df, so interpolating there never lands below the true value.
 	const fraction = (1 / df - 1 / hi_df) / (1 / lo_df - 1 / hi_df);
 	return hi_t + fraction * (lo_t - hi_t);
 };
 
-/**
- * Configuration options for confidence interval calculation.
- */
 export interface StatsConfidenceIntervalOptions {
 	/**
 	 * The multiple of the standard error on each side of the mean.
@@ -441,12 +473,9 @@ export const stats_confidence_interval = (
 };
 
 /**
- * Calculate a confidence interval for the mean from summary statistics.
- * Useful when raw data is not available.
+ * `stats_confidence_interval` from summary statistics, for when the values aren't at hand.
  *
- * @param mean - the sample mean
  * @param std_dev - the sample standard deviation (`stats_std_dev_sample`)
- * @param sample_size - how many values the summary covers
  * @returns `[lower_bound, upper_bound]`, both NaN when `sample_size` is below 2
  */
 export const stats_confidence_interval_from_summary = (
@@ -466,21 +495,20 @@ export const stats_confidence_interval_from_summary = (
 // Hypothesis Testing Utilities
 // These functions support statistical significance testing (t-tests, p-values, etc.)
 
-/**
- * Result from Welch's t-test calculation.
- */
 export interface StatsWelchTTestResult {
-	/** The t-statistic */
+	/** Positive when the first mean is the larger. */
 	t_statistic: number;
-	/** Welch-Satterthwaite degrees of freedom */
+	/** From the Welch-Satterthwaite equation, so usually not a whole number. */
 	degrees_of_freedom: number;
 }
 
 /**
- * Calculate Welch's t-test statistic and degrees of freedom.
- * Welch's t-test is more robust than Student's t-test when variances are unequal.
+ * Welch's t-test for the difference between two means, where the variances may differ. It
+ * works from each sample's mean, sample standard deviation (`stats_std_dev_sample`), and
+ * size. `stats_t_distribution_p_value` turns the result into a p-value.
  *
- * Params suffixed `1` describe the first sample, `2` the second.
+ * Each sample needs at least two values, and one of them some variance. Otherwise the
+ * degrees of freedom are 0 or NaN, and so the p-value is NaN.
  */
 export const stats_welch_t_test = (
 	mean1: number,
@@ -507,7 +535,8 @@ export const stats_welch_t_test = (
 };
 
 /**
- * Standard normal CDF approximation (Abramowitz and Stegun formula 7.1.26).
+ * The standard normal CDF, approximated by Abramowitz and Stegun's formula 26.2.17. The
+ * absolute error is at most about 2e-7.
  */
 export const stats_normal_cdf = (x: number): number => {
 	const t = 1 / (1 + 0.2316419 * Math.abs(x));
@@ -517,9 +546,7 @@ export const stats_normal_cdf = (x: number): number => {
 	return x > 0 ? 1 - p : p;
 };
 
-/**
- * Log gamma function approximation (Lanczos approximation).
- */
+/** The natural log of the gamma function for a positive `z`, by the Lanczos approximation. */
 export const stats_ln_gamma = (z: number): number => {
 	const g = 7;
 	const c = [
@@ -543,21 +570,20 @@ export const stats_ln_gamma = (z: number): number => {
 
 /**
  * Regularized incomplete beta function `I_x(a, b)`, by the continued fraction
- * of Numerical Recipes' `betai`/`betacf` (modified Lentz), using the symmetry
- * `I_x(a, b) = 1 - I_(1-x)(b, a)` where that converges faster. Accurate to
- * about 1e-8 for the t p-value (b = 0.5). For large a and b both, precision
- * falls with √max(a, b), and the value after the iteration cap is returned as is.
+ * of Numerical Recipes' `betai`/`betacf` (modified Lentz).
+ *
+ * It stops after 300 iterations without an error, which isn't enough when `a` and `b` are
+ * both very large: `I_0.5(a, a)` is off by 4e-7 when `a` is 1e6 and by 0.009 when it's 1e7.
  *
  * @param x - the upper limit of integration, in [0, 1]
  * @param a - the first shape parameter, positive
  * @param b - the second shape parameter, positive
- * @returns `I_x(a, b)`, in [0, 1]
  */
 export const stats_incomplete_beta = (x: number, a: number, b: number): number => {
 	if (x <= 0) return 0;
 	if (x >= 1) return 1;
 
-	// the continued fraction converges fast below this point
+	// the continued fraction converges fast below this point, so use the symmetry above it
 	if (x > (a + 1) / (a + b + 2)) {
 		return 1 - stats_incomplete_beta(1 - x, b, a);
 	}
@@ -600,19 +626,22 @@ export const stats_incomplete_beta = (x: number, a: number, b: number): number =
 	return front * f;
 };
 
-// above this df the t p-value is the normal's, see `stats_t_distribution_p_value`
+/**
+ * Above this df the t p-value is the normal's. `df / (df + t²)` loses precision as df grows,
+ * and from here the two distributions' p-values differ by about 3e-8 at most, less than the
+ * error of `stats_normal_cdf`.
+ */
 const T_DISTRIBUTION_NORMAL_ABOVE_DF = 1e7;
 
 /**
- * Two-tailed p-value of Student's t distribution, through the regularized
- * incomplete beta function. Above df 1e7 it is the normal limit: `df / (df + t²)`
- * loses precision as df grows, and from there t and the normal differ by less
- * than the normal approximation's own error, so the switch moves the value by less
- * than 1e-6.
+ * Two-tailed p-value of Student's t distribution. The sign of `t` makes no difference.
  *
- * @param t - absolute value of t-statistic
- * @param df - degrees of freedom
- * @returns two-tailed p-value, or NaN when `df` is not positive
+ * When `t` is at least 1 in size, the error is under 1e-7 up to df 1e7, and under 1e-6 above,
+ * where the normal distribution stands in. Close to `t` = 0, where the p-value is close
+ * to 1, the error grows with df to about 2e-5 at 1e7.
+ *
+ * @param df - degrees of freedom, not necessarily whole
+ * @returns the p-value, or NaN when `df` is not positive
  */
 export const stats_t_distribution_p_value = (t: number, df: number): number => {
 	if (!(df > 0)) return NaN;

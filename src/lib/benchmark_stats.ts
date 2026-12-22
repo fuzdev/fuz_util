@@ -1,7 +1,7 @@
 /**
- * Benchmark-specific statistical analysis.
- * Uses the general stats utilities from `stats.ts` for timing/performance analysis.
- * All timing values are in nanoseconds.
+ * Statistics for benchmark timings: `BenchmarkStats` summarizes one task's, and
+ * `benchmark_stats_compare` tests whether two tasks differ. The general functions they
+ * build on are in `stats.ts`.
  *
  * @module
  */
@@ -21,8 +21,8 @@ import {
 } from './stats.ts';
 
 /**
- * Minimal stats interface for comparison.
- * This allows comparing stats from different sources (e.g., loaded baselines).
+ * What `benchmark_stats_compare` needs to know of each side: a `BenchmarkStats`, or figures
+ * stored from one. `confidence_interval_ns` only decides `BenchmarkComparison.ci_overlap`.
  */
 export interface BenchmarkStatsComparable {
 	mean_ns: number;
@@ -31,135 +31,136 @@ export interface BenchmarkStatsComparable {
 	confidence_interval_ns: [number, number];
 }
 
-/**
- * Effect size magnitude interpretation (Cohen's d).
- */
 export type EffectMagnitude = 'negligible' | 'small' | 'medium' | 'large';
 
-/**
- * Result from comparing two benchmark stats.
- */
 export interface BenchmarkComparison {
-	/** Which benchmark is faster ('a', 'b', or 'equal' if difference is negligible) */
+	/**
+	 * The side with the lower mean, or `'equal'` when the means differ by less than
+	 * `BenchmarkCompareOptions.min_percent_difference`. It can name a side when the
+	 * difference isn't `significant`, so check that too.
+	 */
 	faster: 'a' | 'b' | 'equal';
-	/** How much faster the winner is (e.g., 1.5 means 1.5x faster) */
+	/**
+	 * The slower mean divided by the faster one, so 1.5 means 1.5x faster. It can be above 1
+	 * when `faster` is `'equal'`.
+	 */
 	speedup_ratio: number;
-	/** Whether the difference is both statistically and practically significant */
+	/**
+	 * Whether `p_value` is below `BenchmarkCompareOptions.alpha` and `percent_difference` is
+	 * at least `BenchmarkCompareOptions.min_percent_difference`.
+	 */
 	significant: boolean;
 	/**
-	 * P-value from Welch's t-test (lower = more confident the difference is real).
-	 * NaN when the Welch df is undefined (a single sample).
+	 * The two-tailed p-value of Welch's t-test on the two means: the lower, the stronger the
+	 * evidence that they differ. NaN when either side has a single sample. Otherwise, when
+	 * neither side's samples vary, it's 1 for equal means and 0 for different ones.
 	 */
 	p_value: number;
-	/** Percentage difference between means as a ratio (0.05 = 5%, 1.0 = 100%) */
+	/** `speedup_ratio - 1`, a fraction and not a percentage: 0.05 is 5%. */
 	percent_difference: number;
-	/** Cohen's d effect size (informational — not used for classification) */
+	/**
+	 * Cohen's d without a sign, the size of the difference between the means in pooled
+	 * standard deviations. It's here to be read, and decides none of the other fields.
+	 * `Infinity` when the means differ and neither side's samples vary.
+	 */
 	effect_size: number;
-	/** Interpretation of practical significance based on percentage difference */
+	/**
+	 * The size of `percent_difference` in multiples of
+	 * `BenchmarkCompareOptions.min_percent_difference`: `'negligible'` below 1, `'small'`
+	 * below 3, `'medium'` below 5, and `'large'` from there. By default those steps are 10%,
+	 * 30%, and 50%.
+	 */
 	effect_magnitude: EffectMagnitude;
 	/**
-	 * Whether the 95% confidence intervals of the two means overlap.
-	 *
-	 * **Informational only — do not use this field to infer significance.**
-	 * Two means with overlapping 95% CIs can still differ significantly at
-	 * p<0.05 (overlap of up to ~25% of CI width is consistent with
-	 * significance); conversely, non-overlapping CIs are slightly *stronger*
-	 * than the standard p<0.05 bar but the relationship is not strict.
-	 * Use `significant` and `p_value` for classification. This field is
-	 * exposed for consumers who want to render CIs side-by-side and need
-	 * the visual overlap check.
+	 * Whether the 95% confidence intervals of the two means overlap, for showing them side by
+	 * side. Don't read significance from it: means whose intervals overlap can still differ
+	 * significantly. False when either side has a single sample, and true when either has none.
 	 */
 	ci_overlap: boolean;
-	/** Human-readable interpretation of the comparison */
+	/** A sentence that sums up the comparison, calling `a` "First" and `b` "Second". */
 	recommendation: string;
 }
 
-/**
- * Options for benchmark comparison.
- */
 export interface BenchmarkCompareOptions {
-	/** Significance level for hypothesis testing (default: 0.05) */
+	/**
+	 * The p-value below which a difference is statistically significant.
+	 * @default 0.05
+	 */
 	alpha?: number;
 	/**
-	 * Minimum percentage difference to consider practically meaningful, as a ratio.
-	 * Below this threshold, differences are classified as 'negligible' and
-	 * `significant` is forced to `false`, regardless of p-value.
-	 * This prevents the t-test's oversensitivity at large sample sizes from
-	 * flagging system-level noise (thermal throttle, OS scheduler, cache pressure)
-	 * as meaningful differences.
+	 * The smallest difference between the means that counts, as a fraction of the faster
+	 * mean: 0.1 is 10%. Below it `faster` is `'equal'` and `significant` is false, and
+	 * `effect_magnitude` is measured in multiples of it.
 	 *
-	 * Effect magnitude thresholds scale from this value:
-	 * negligible < min, small < min*3, medium < min*5, large >= min*5.
-	 *
-	 * Default: 0.10 (10%).
+	 * It's needed because with many samples the t-test finds very small
+	 * differences significant, including ones caused by the system, such as thermal
+	 * throttling.
+	 * @default 0.1
 	 */
 	min_percent_difference?: number;
 }
 
 /**
- * Complete statistical analysis of timing measurements.
- * Includes outlier detection, descriptive statistics, and performance metrics.
- * All timing values are in nanoseconds.
+ * Statistics of one task's timings, in nanoseconds.
  *
- * **Outliers are treated asymmetrically**, because high and low outliers in
- * timing data mean different things:
+ * Invalid timings are dropped first (`failed_iterations`). Then `stats_outliers_mad` finds
+ * the outliers, and each statistic either leaves them out or not:
  *
- * - Upper-tail order statistics (`max_ns`, `p75_ns`–`p99_ns`) are computed over
- *   the **raw** valid timings — high outliers (GC pauses, slow paths) are real
- *   latency events, so the tail stays honest and p99 reflects real events
- *   rather than a pre-stripped distribution.
- * - `min_ns` is computed over the **MAD-cleaned** timings — nothing runs faster
- *   than its true cost, so a low outlier is an invalid measurement, not a fast
- *   run, and reporting it as the best case would mislead.
- * - Central-tendency statistics (`mean_ns`, `std_dev_ns`, `cv`,
- *   `confidence_interval_ns`, `ops_per_second`) are computed over the
- *   **MAD-cleaned** timings so the Welch's-t comparison keeps a stable mean.
+ * - `mean_ns` leaves them out, so that a garbage collection pause doesn't distort the
+ *   comparison in `benchmark_stats_compare`. So do the statistics that go with the mean:
+ *   `std_dev_ns`, `cv`, `confidence_interval_ns`, and `ops_per_second`.
+ * - `max_ns` and the percentiles include them, because a slow iteration is latency that
+ *   really happened.
+ * - `min_ns` leaves them out, because an iteration far faster than the rest is more likely
+ *   a bad measurement than a fast run.
  *
- * `p50_ns` (median) uses raw timings to stay paired with the percentile family;
- * being robust, it's unaffected in practice. `outlier_ratio` reports how heavy
- * the tail was either way. `sample_size` is the cleaned count behind central
- * tendency and `min_ns`; the upper-tail order statistics use all valid timings
- * (`sample_size` + `outliers_ns.length`); `raw_sample_size` is the total input
- * count including the `failed_iterations` invalid values that were filtered out.
+ * When no timing is valid, the times, `cv`, and the interval are NaN, and `ops_per_second`
+ * is 0.
  */
 export class BenchmarkStats {
-	/** Mean (average) time in nanoseconds (over MAD-cleaned samples) */
+	/** The mean, without outliers. */
 	readonly mean_ns: number;
-	/** 50th percentile (median) time in nanoseconds (over raw samples) */
+	/** The median, outliers included. */
 	readonly p50_ns: number;
-	/** Sample standard deviation in nanoseconds (over MAD-cleaned samples), 0 for one sample */
+	/** The sample standard deviation, without outliers. 0 when `sample_size` is 1. */
 	readonly std_dev_ns: number;
-	/** Minimum time in nanoseconds (over MAD-cleaned samples) */
+	/** The fastest timing that isn't an outlier. */
 	readonly min_ns: number;
-	/** Maximum time in nanoseconds (over raw samples) */
+	/** The slowest valid timing, outliers included. */
 	readonly max_ns: number;
-	/** 75th percentile in nanoseconds (over raw samples) */
+	/** The 75th percentile, outliers included. */
 	readonly p75_ns: number;
-	/** 90th percentile in nanoseconds (over raw samples) */
+	/** The 90th percentile, outliers included. */
 	readonly p90_ns: number;
-	/** 95th percentile in nanoseconds (over raw samples) */
+	/** The 95th percentile, outliers included. */
 	readonly p95_ns: number;
-	/** 99th percentile in nanoseconds (over raw samples) */
+	/** The 99th percentile, outliers included. */
 	readonly p99_ns: number;
-	/** Coefficient of variation (std_dev / mean) */
+	/** The coefficient of variation, `std_dev_ns / mean_ns`. */
 	readonly cv: number;
-	/** t-based 95% confidence interval for the mean in nanoseconds, NaN for one sample */
+	/**
+	 * The 95% confidence interval for the mean, as `[lower, upper]`. Both are NaN when
+	 * `sample_size` is 1.
+	 */
 	readonly confidence_interval_ns: [number, number];
-	/** Array of detected outlier values in nanoseconds */
+	/** The timings found to be outliers, slow and fast. */
 	readonly outliers_ns: Array<number>;
-	/** Ratio of outliers to total samples */
+	/** The fraction of the valid timings that are outliers. */
 	readonly outlier_ratio: number;
-	/** Number of valid samples after outlier removal (population for central tendency and `min_ns`) */
+	/** How many timings are left without the invalid ones and the outliers. */
 	readonly sample_size: number;
-	/** Number of input samples before filtering invalid/outlier values */
+	/** How many timings were passed in, the invalid ones and the outliers included. */
 	readonly raw_sample_size: number;
-	/** Operations per second (NS_PER_SEC / mean_ns) */
+	/** How many calls fit in a second at `mean_ns` each. */
 	readonly ops_per_second: number;
-	/** Number of failed iterations (NaN, Infinity, or negative values) */
+	/**
+	 * How many timings were dropped as invalid: NaN, infinite, zero, or negative. A coarse
+	 * timer, such as a browser's, can read zero for a fast function.
+	 */
 	readonly failed_iterations: number;
 
 	constructor(timings_ns: Array<number>) {
-		// Filter out invalid values (NaN, Infinity, negative)
+		// Filter out invalid values (NaN, Infinity, zero, negative)
 		const valid_timings: Array<number> = [];
 		let failed_count = 0;
 
@@ -194,46 +195,26 @@ export class BenchmarkStats {
 			return;
 		}
 
-		// Detect outliers once; how each statistic uses the result depends on
-		// what an outlier physically means at that tail.
+		// Which statistics leave the outliers out, and why, is in the class comment.
 		const { cleaned, outliers } = stats_outliers_mad(valid_timings);
 
 		this.outliers_ns = outliers;
 		this.outlier_ratio = outliers.length / valid_timings.length;
 		this.sample_size = cleaned.length;
 
-		// High and low outliers in timing data come from different processes,
-		// so the three statistic families treat them differently:
-		//
-		// - Central tendency (mean, std_dev, cv, CI, ops/sec): MAD-cleaned set,
-		//   so a GC pause doesn't drag the mean around and Welch's-t in
-		//   `benchmark_stats_compare` keeps a stable mean/variance estimate.
-		// - Upper-tail order statistics (max, p75-p99): RAW valid timings. High
-		//   outliers are real latency events — a GC pause or slow path is part
-		//   of the true distribution, and pre-stripping the tail before
-		//   measuring a tail percentile defeats the purpose of p99 (a slow
-		//   server's tail *is* the signal, not noise to discard).
-		// - min: MAD-cleaned set. Nothing runs faster than its true cost, so a
-		//   low outlier is an invalid measurement (dead-code elimination, a
-		//   skipped iteration, timer quantization), not a fast run — reporting
-		//   it as the best case would be a lie. Low outliers can't reach
-		//   max/p75-p99, so those stay raw for free; only min and (negligibly,
-		//   since the median is robust) p50 ever see them.
-		//
-		// The `stats_*` helpers each sort/scan internally, so there is no
-		// pre-sort here; `outlier_ratio` reports how heavy the tail was either
-		// way.
-
 		// the sample std_dev (Bessel's correction): Welch's t-test in
 		// `benchmark_stats_compare` treats `std_dev_ns` as the estimator for the
 		// hypothetical population of all possible runs. One sample reports 0,
-		// not the estimator's NaN, so a baseline entry stays valid JSON
+		// not the estimator's NaN, so a stored baseline still parses: JSON would write
+		// NaN as null, which its schema refuses
 		this.mean_ns = stats_mean(cleaned);
 		this.std_dev_ns = cleaned.length < 2 ? 0 : stats_std_dev_sample(cleaned, this.mean_ns);
 
 		this.min_ns = stats_min_max(cleaned).min;
 		this.max_ns = stats_min_max(valid_timings).max;
 
+		// The median is robust to outliers either way. It uses the same timings as the other
+		// percentiles, so that they never fall below it.
 		this.p50_ns = stats_median(valid_timings);
 		this.p75_ns = stats_percentile(valid_timings, 0.75);
 		this.p90_ns = stats_percentile(valid_timings, 0.9);
@@ -247,9 +228,6 @@ export class BenchmarkStats {
 		this.ops_per_second = this.mean_ns > 0 ? TIME_NS_PER_SEC / this.mean_ns : 0;
 	}
 
-	/**
-	 * Format stats as a human-readable string.
-	 */
 	toString(): string {
 		return `BenchmarkStats(mean=${time_format_adaptive(
 			this.mean_ns
@@ -260,16 +238,10 @@ export class BenchmarkStats {
 }
 
 /**
- * Compare two benchmark results for practical and statistical significance.
- * Uses percentage difference for effect magnitude classification, with Welch's
- * t-test for statistical confidence. Cohen's d is computed as an informational
- * metric but does not drive classification — its thresholds (0.2/0.5/0.8) are
- * calibrated for social science and produce false positives in benchmarking
- * where within-run variance is tight.
+ * Compares the mean times of two benchmarks, testing the difference with Welch's t-test.
  *
- * @param a - first benchmark stats (or any object with required properties)
- * @param b - second benchmark stats (or any object with required properties)
- * @returns comparison result with significance, effect size, and recommendation
+ * When either side has no samples nothing is compared: `faster` is `'equal'`, `p_value` is
+ * 1, and `recommendation` says that the data is insufficient.
  *
  * @example
  * ```ts
@@ -317,7 +289,7 @@ export const benchmark_stats_compare = (
 		// one sample has no variance estimate, so the Welch df is undefined
 		p_value = NaN;
 	} else if (a.std_dev_ns === 0 && b.std_dev_ns === 0) {
-		// When there's no variance, any difference is 100% reliable (p=0) or identical (p=1)
+		// Without variance to weigh it against, take any difference as certain (p=0)
 		p_value = a.mean_ns === b.mean_ns ? 1 : 0;
 	} else {
 		const { t_statistic, degrees_of_freedom } = stats_welch_t_test(

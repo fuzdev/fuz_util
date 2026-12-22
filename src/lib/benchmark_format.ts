@@ -4,20 +4,24 @@ import { string_display_width, pad_width } from './string.ts';
 import { format_number } from './maths.ts';
 
 /**
- * Format results as an ASCII table with percentiles, min/max, and relative performance.
- * All times use the same unit for easy comparison.
- * @param baseline - optional task name to use as baseline for comparison (defaults to fastest)
- * @throws Error if `baseline` is provided but no result has that name
+ * Formats results as a text table drawn with box characters, one row per result in the order
+ * given. All the times are in one unit, chosen to suit the results.
+ *
+ * The last column is how many times slower each task is than `baseline`, by mean time. A
+ * number below 1 means it's faster.
+ *
+ * @param baseline - the name of the task to compare against, by default the fastest
+ * @throws Error if there are results but none is named `baseline`
  *
  * @example
  * ```ts
  * console.log(benchmark_format_table(results));
- * // ┌─────────────┬────────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┐
- * // │ Task Name   │  ops/sec   │ p50 (μs) │ p75 (μs) │ p90 (μs) │ p95 (μs) │ p99 (μs) │ min (μs) │ max (μs) │ vs Best  │
- * // ├─────────────┼────────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┤
- * // │ slugify v2  │ 1,237,144  │   0.81   │   0.85   │   0.89   │   0.95   │   1.20   │   0.72   │   2.45   │ baseline │
- * // │ slugify     │   261,619  │   3.82   │   3.95   │   4.12   │   4.35   │   5.10   │   3.21   │  12.45   │   4.73x  │
- * // └─────────────┴────────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┘
+ * // ┌────────────┬──────────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┐
+ * // │ Task Name  │ ops/sec      │ p50 (μs) │ p75 (μs) │ p90 (μs) │ p95 (μs) │ p99 (μs) │ min (μs) │ max (μs) │ vs Best  │
+ * // ├────────────┼──────────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┤
+ * // │ slugify v2 │ 1,237,113.40 │     0.81 │     0.83 │     0.99 │     1.09 │     1.18 │     0.78 │     1.20 │ baseline │
+ * // │ slugify    │   255,645.50 │     3.95 │     4.05 │     4.50 │     4.80 │     5.04 │     3.70 │     5.10 │    4.84x │
+ * // └────────────┴──────────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┘
  * ```
  */
 export const benchmark_format_table = (
@@ -123,19 +127,10 @@ export const benchmark_format_table = (
 };
 
 /**
- * Format results as a Markdown table with key metrics.
- * All times use the same unit for easy comparison.
- * @param baseline - optional task name to use as baseline for comparison (defaults to fastest)
- * @throws Error if `baseline` is provided but no result has that name
+ * Formats results as a Markdown table, with the same columns and `baseline` as
+ * `benchmark_format_table`. A `|` in a task's name isn't escaped, so it breaks the row.
  *
- * @example
- * ```ts
- * console.log(benchmark_format_markdown(results));
- * // | Task Name  | ops/sec    | p50 (μs) | p75 (μs) | p90 (μs) | p95 (μs) | p99 (μs) | min (μs) | max (μs) | vs Best  |
- * // |------------|------------|----------|----------|----------|----------|----------|----------|----------|----------|
- * // | slugify v2 | 1,237,144  | 0.81     | 0.85     | 0.89     | 0.95     | 1.20     | 0.72     | 2.45     | baseline |
- * // | slugify    |   261,619  | 3.82     | 3.95     | 4.12     | 4.35     | 5.10     | 3.21     | 12.45    | 4.73x    |
- * ```
+ * @throws Error if there are results but none is named `baseline`
  */
 export const benchmark_format_markdown = (
 	results: Array<BenchmarkResult>,
@@ -235,25 +230,9 @@ export const benchmark_format_markdown = (
 };
 
 /**
- * Format results as grouped Markdown tables with headers between groups.
- *
- * @example
- * ```ts
- * const groups = [
- *   { name: 'Fast Paths', filter: (r) => r.name.includes('fast'), baseline: 'fast/reference' },
- *   { name: 'Slow Paths', filter: (r) => r.name.includes('slow') },
- * ];
- * console.log(benchmark_format_markdown_grouped(results, groups));
- * // ### Fast Paths
- * // | Task Name | ops/sec | ... | vs fast/reference |
- * // |-----------|---------|-----|-------------------|
- * // | ...       | ...     | ... | ...               |
- * //
- * // ### Slow Paths
- * // | Task Name | ops/sec | ... | vs Best |
- * // |-----------|---------|-----|---------|
- * // | ...       | ...     | ... | ...     |
- * ```
+ * Formats results as a Markdown table per group, each under a `###` heading.
+ * `BenchmarkFormatTableOptions.groups` says which results go where. Each table chooses its
+ * own time unit and fastest task.
  */
 export const benchmark_format_markdown_grouped = (
 	results: Array<BenchmarkResult>,
@@ -268,12 +247,7 @@ export const benchmark_format_markdown_grouped = (
 		if (group_results.length === 0) continue;
 
 		// Header and table are pushed without trailing newlines; the final
-		// `'\n\n'` join inserts exactly one blank line between every adjacent
-		// pair. Trailing newlines on the header would double up between the
-		// heading and its own table; missing blank lines after a table would
-		// squash the next heading directly onto the last row, which Prettier
-		// then treats as a malformed table block and reformats column padding
-		// as collateral damage.
+		// `'\n\n'` join inserts exactly one blank line between every adjacent pair.
 		const header = group.description
 			? `### ${group.name}\n\n${group.description}`
 			: `### ${group.name}`;
@@ -294,21 +268,22 @@ export const benchmark_format_markdown_grouped = (
 };
 
 export interface BenchmarkFormatJsonOptions {
-	/** Whether to pretty-print (default: true) */
+	/**
+	 * Whether to indent, with two spaces.
+	 * @default true
+	 */
 	pretty?: boolean;
-	/** Whether to include raw timings array (default: false, can be large) */
+	/**
+	 * Whether to include `timings_ns`, which has a number for every measured iteration.
+	 * @default false
+	 */
 	include_timings?: boolean;
 }
 
 /**
- * Format results as JSON.
- *
- * @example
- * ```ts
- * console.log(format_json(results));
- * console.log(format_json(results, {pretty: false}));
- * console.log(format_json(results, {include_timings: true}));
- * ```
+ * Formats results as a JSON array of flat objects, with the fields of `BenchmarkStats` beside
+ * the result's own. `outliers` is a count in place of `outliers_ns`, `budget` is left out,
+ * and a NaN statistic becomes null.
  */
 export const benchmark_format_json = (
 	results: Array<BenchmarkResult>,
@@ -345,26 +320,9 @@ export const benchmark_format_json = (
 };
 
 /**
- * Format results as a grouped table with visual separators between groups.
- *
- * @example
- * ```ts
- * const groups = [
- *   { name: 'FAST PATHS', filter: (r) => r.name.includes('fast') },
- *   { name: 'SLOW PATHS', filter: (r) => r.name.includes('slow') },
- * ];
- * console.log(benchmark_format_table_grouped(results, groups));
- * // 📦 FAST PATHS
- * // ┌────┬─────────────┬────────────┬...┐
- * // │ 🐆 │ fast test 1 │ 1,237,144  │...│
- * // │ 🐇 │ fast test 2 │   261,619  │...│
- * // └────┴─────────────┴────────────┴...┘
- * //
- * // 📦 SLOW PATHS
- * // ┌────┬─────────────┬────────────┬...┐
- * // │ 🐢 │ slow test 1 │    10,123  │...│
- * // └────┴─────────────┴────────────┴...┘
- * ```
+ * Formats results as a text table per group, each under a `📦` heading.
+ * `BenchmarkFormatTableOptions.groups` says which results go where. Each table chooses its
+ * own time unit and fastest task.
  */
 export const benchmark_format_table_grouped = (
 	results: Array<BenchmarkResult>,
@@ -398,8 +356,5 @@ export const benchmark_format_table_grouped = (
 	return sections.join('\n');
 };
 
-/**
- * Format a number with fixed decimal places and thousands separators.
- * @see `format_number` in `maths.ts` for the underlying implementation.
- */
+/** `format_number` from `maths.ts`: thousands separators, and 2 decimals by default. */
 export const benchmark_format_number = format_number;

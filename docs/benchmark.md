@@ -522,8 +522,8 @@ The percentiles and `max` are computed over the **raw** valid timings, not the
 outlier-cleaned set — see [Outlier Detection](#outlier-detection). Tail
 percentiles are themselves robust order statistics; stripping the tail before
 measuring it would defeat the purpose, so `p99` reflects real tail events.
-(`min` is the exception — it uses the cleaned set, since a timing below the true
-cost is an invalid measurement, not a fast run.)
+(`min` is the exception — it uses the cleaned set, since a timing far below
+the rest is more likely a bad measurement than a fast run.)
 
 **Why they matter:**
 
@@ -546,7 +546,7 @@ This could indicate GC pauses or cache misses.
 Shows the fastest and slowest single iteration:
 
 - **Min**: Best-case performance (hot path, cached) — over the outlier-cleaned
-  set, so a sub-cost measurement glitch can't masquerade as the best case
+  set, so a bad measurement is less likely to pass for the best case
 - **Max**: Worst-case performance (cold start, GC, cache miss) — over raw timings
 - **Range (max/min ratio)**: Indicates consistency
 
@@ -577,7 +577,8 @@ Measures relative variability:
 
 Uses MAD (Median Absolute Deviation) to detect outliers:
 
-- More robust than IQR for skewed distributions
+- Still finds the slow outliers when they are 25% to 40% of the timings, where the
+  IQR method can miss them
 - Keeps GC pauses from skewing the central-tendency estimate
 - Reported in stats (count and ratio)
 
@@ -592,10 +593,10 @@ treats them asymmetrically:
 - **Upper-tail order statistics** (`max_ns`, `p75_ns`–`p99_ns`) are computed on
   the **raw** valid timings. High outliers (GC pauses, slow paths) are real
   latency events, so the tail stays honest.
-- **`min_ns`** is computed on the **MAD-cleaned** data. Nothing runs faster than
-  its true cost, so a low outlier is an invalid measurement (dead-code
-  elimination, a skipped iteration, timer quantization), not a fast run —
-  reporting it as the best case would mislead. (`p50_ns` uses raw timings to
+- **`min_ns`** is computed on the **MAD-cleaned** data. An iteration far
+  faster than the rest is more likely a bad measurement (dead-code elimination, a
+  skipped iteration, timer quantization) than a fast run, so reporting it as the
+  best case could mislead. (`p50_ns` uses raw timings to
   stay paired with the percentile family; being robust, it's unaffected in
   practice.)
 
