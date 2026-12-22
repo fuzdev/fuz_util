@@ -1,29 +1,10 @@
 /**
- * Alea: a seedable pseudo-random number generator by Johannes Baagøe.
- * Supports variadic and string seeds (`create_random_alea('my', 3, 'seeds')`).
- * For numeric seeds, prefer `create_random_xoshiro` which is faster with equal quality.
+ * Alea, a seedable pseudo-random number generator by Johannes Baagøe that takes strings and
+ * several seeds (`create_random_alea('my', 3, 'seeds')`). For one numeric seed prefer
+ * `create_random_xoshiro`, which is faster.
  *
- * DO NOT USE when security matters — use the Web Crypto API (`crypto.getRandomValues`) instead.
- *
- * Alea passes all 11 distribution quality tests at 10M samples,
- * performing on par with `Math.random` (V8's xorshift128+):
- *
- * - mean, variance, chi-squared uniformity, Kolmogorov-Smirnov
- * - lag-1 through lag-8 autocorrelation
- * - runs test, gap test, permutation test (triples)
- * - bit-level frequency (bits 0-7)
- * - 2D serial pairs (25x25 through 200x200 grids)
- * - birthday spacings (Marsaglia parameters)
- *
- * Speed is ~19% slower than `Math.random` (~12.2M ops/sec vs ~15.0M ops/sec).
- *
- * To reproduce:
- *
- * ```bash
- * npm run benchmark_random_quality          # distribution tests (N=1M)
- * npm run benchmark_random_quality -- --deep # thorough (N=10M, multi-trial)
- * npm run benchmark_random                  # speed comparison
- * ```
+ * `npm run benchmark:random` compares its speed with `Math.random` and others, and
+ * `npm run benchmark:random_quality` its distribution.
  *
  * @see https://github.com/nquinlan/better-random-numbers-for-javascript-mirror
  *
@@ -54,19 +35,25 @@ THE SOFTWARE.
 
 */
 
+/** A generator, which returns a number in [0, 1) with 32 bits of precision when called. */
 export interface RandomAlea {
 	(): number;
+	/** Returns an integer in [0, 2^32). */
 	uint32: () => number;
+	/** Returns a number in [0, 1) with 53 bits of precision, from two steps of the generator. */
 	fract53: () => number;
 	version: string;
+	/** The seeds as passed, or the time that stood in for them. */
 	seeds: Array<unknown>;
 }
 
 /**
- * Seeded pseudo-random number generator.
- * DO NOT USE when security matters, use webcrypto APIs instead.
+ * Creates a generator whose sequence the seeds decide, in order. Not for security: use
+ * `crypto.getRandomValues` there.
  *
- * @see https://github.com/nquinlan/better-random-numbers-for-javascript-mirror
+ * @param seed - each is converted to a string, so `1` and `'1'` give the same sequence, and so do
+ * `{a: 1}` and `{b: 2}`. With no arguments the seed is `Date.now()`, but an explicit `undefined` is
+ * the seed `'undefined'`.
  */
 export const create_random_alea = (...seed: Array<unknown>): RandomAlea => {
 	let s0 = 0;

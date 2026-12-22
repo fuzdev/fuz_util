@@ -1,18 +1,9 @@
 /**
- * Hash vocabulary — the `FactHash` type, its pattern, and its guard, with no hashing.
+ * The `FactHash` type, its pattern, and its guard, without the hashing.
  *
- * This module is deliberately WASM-free. `hash_blake3.ts` and `fact_hash.ts`
- * import `@fuzdev/blake3-wasm` and kick off its initialization at module
- * scope, so importing either one to reach a validator drags the WASM binary
- * into the bundle and fetches it at page load. Client code that only needs to
- * *validate* a hash — action specs, wire schemas, cell payload shapes —
- * imports from here and pays nothing.
- *
- * This module is Zod-free; schemas validating a fact hash build on
- * `FACT_HASH_EXACT`.
- *
- * The hashing functions live next door: `hash_blake3` in `hash_blake3.ts`,
- * the `fact_hash_*` producers in `fact_hash.ts`.
+ * This module imports no WASM. `hash_blake3.ts` and `fact_hash.ts` import
+ * `@fuzdev/blake3-wasm` and initialize it at module scope, which in a browser fetches the binary
+ * at page load. So client code that only validates a hash imports from here.
  *
  * @module
  */
@@ -30,15 +21,11 @@ export const FACT_HASH_PREFIX = 'blake3:';
 export const FACT_HASH_EXACT = /^blake3:[0-9a-f]{64}$/;
 
 /**
- * A `blake3:`-prefixed fact hash. Branded so the type system distinguishes a
- * fact hash from any other `string`. Construct only via `fact_hash_bytes` /
- * `fact_hash_stream`, a schema whose output is typed `FactHash`, or the
- * `is_fact_hash` guard — direct string literals don't satisfy the brand.
+ * A fact hash: `blake3:` and 64 lowercase hex characters. It's branded, so a plain string isn't
+ * one. `fact_hash_bytes` and `fact_hash_stream` make one from content. `is_fact_hash`, or a schema
+ * that outputs it, checks a string that already holds one.
  */
 export type FactHash = Branded<string, 'FactHash'>;
 
-/**
- * Type guard. Useful when receiving a hash from an external boundary —
- * narrows `string` to `FactHash` without going through a schema.
- */
+/** Whether all of `s` matches `FACT_HASH_EXACT`, which narrows it to a `FactHash`. */
 export const is_fact_hash = (s: string): s is FactHash => FACT_HASH_EXACT.test(s);

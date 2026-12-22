@@ -1,9 +1,6 @@
 /**
- * Shared test assertions for the `@fuzdev` ecosystem.
- *
- * Extends the fuz-stack testing conventions (`assert` from vitest, tests in `src/test/`,
- * plain object mocks) with reusable helpers for patterns that appear across multiple repos.
- * Only depends on vitest — safe for fuz_util's zero-runtime-deps constraint.
+ * Vitest assertions and a mock `Logger`, for patterns that recur across repos. This module imports
+ * `vitest`, which the consumer installs.
  *
  * @module
  */
@@ -13,11 +10,8 @@ import { assert, vi } from 'vitest';
 import type { Logger } from './log.ts';
 
 /**
- * Narrows a discriminated union by a literal property value, failing the test
- * if the value doesn't match. The assertion signature propagates the narrowed
- * type so callers can access variant-specific fields directly.
- *
- * Works with any discriminator key (`kind`, `ok`, `type`, `_tag`, etc.).
+ * Asserts that `obj[property]` is `value`, and narrows a discriminated union to the variants
+ * that have it.
  *
  * @example
  * ```ts
@@ -41,16 +35,8 @@ export function assert_property<R extends object, P extends keyof R, const V ext
 }
 
 /**
- * Asserts that `fn` rejects with an `Error`.
- * Optionally matches the error message against `pattern`.
- * Returns the caught `Error` for further assertions by the caller.
- *
- * `assert.fail` is placed after the catch block so that assertion failures
- * from the test itself are not swallowed by the catch.
- *
- * @param fn - async function expected to reject
- * @param pattern - optional regex to match against the error message
- * @returns the caught `Error`
+ * Asserts that `fn` rejects with an `Error`, whose message matches `pattern` when it's given,
+ * and returns that error.
  */
 export const assert_rejects = async (
 	fn: () => Promise<unknown>,
@@ -65,14 +51,16 @@ export const assert_rejects = async (
 		}
 		return err;
 	}
+	// outside the `try`, so its `catch` doesn't take this failure for the rejection
 	assert.fail('Expected to throw');
 };
 
 /**
- * A mock `Logger` with `vi.fn()` methods and call tracking arrays.
- * Assignable to `Logger` for use in code under test.
- * Each tracking array captures the first argument of each call.
- * For full call details, use `vi.fn()` introspection on the methods directly.
+ * A mock `Logger` whose `error`, `warn`, `info`, `debug`, and `raw` are `vi.fn()` mocks. The rest
+ * of `Logger`, such as `child` and `level`, is `undefined` despite the type.
+ *
+ * Each array holds the first argument of each call to its method. The method's `mock.calls` has
+ * every argument.
  */
 export type MockLogger = Logger & {
 	error_calls: Array<unknown>;
@@ -81,11 +69,6 @@ export type MockLogger = Logger & {
 	debug_calls: Array<unknown>;
 };
 
-/**
- * Creates a mock `Logger` with `vi.fn()` on each logging method
- * and tracking arrays for inspecting logged messages.
- * Follows the fuz-stack convention of plain object mocks over mocking libraries.
- */
 export const create_mock_logger = (): MockLogger => {
 	const error_calls: Array<unknown> = [];
 	const warn_calls: Array<unknown> = [];

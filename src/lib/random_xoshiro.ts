@@ -1,33 +1,10 @@
 /**
- * Xoshiro128**: a seedable pseudo-random number generator by Blackman & Vigna (2018).
- * Recommended for reproducible randomness (testing, simulations, procedural generation).
+ * Xoshiro128**, a seedable pseudo-random number generator by David Blackman and Sebastiano Vigna.
+ * It's the one to use for reproducible randomness, as in tests, simulations, and procedural
+ * generation, unless the seed is a string (`random_alea.ts`).
  *
- * DO NOT USE when security matters — use the Web Crypto API (`crypto.getRandomValues`) instead.
- *
- * Xoshiro128** has a 2^128-1 period and passes BigCrush.
- * It uses pure 32-bit arithmetic (shifts, rotates, XOR, multiply)
- * making it very fast in JavaScript via `Math.imul`.
- *
- * Xoshiro128** passes all 11 distribution quality tests at 10M samples,
- * performing on par with `Math.random` (V8's xorshift128+):
- *
- * - mean, variance, chi-squared uniformity, Kolmogorov-Smirnov
- * - lag-1 through lag-8 autocorrelation
- * - runs test, gap test, permutation test (triples)
- * - bit-level frequency (bits 0-7)
- * - 2D serial pairs (25x25 through 200x200 grids)
- * - birthday spacings (Marsaglia parameters)
- *
- * Speed is near-native (~4% slower than `Math.random`) and ~18% faster than Alea
- * (~14.4M ops/sec vs ~15.0M and ~12.2M respectively).
- *
- * To reproduce:
- *
- * ```bash
- * npm run benchmark_random_quality          # distribution tests (N=1M)
- * npm run benchmark_random_quality -- --deep # thorough (N=10M, multi-trial)
- * npm run benchmark_random                  # speed comparison
- * ```
+ * `npm run benchmark:random` compares its speed with `Math.random` and others, and
+ * `npm run benchmark:random_quality` its distribution.
  *
  * @see https://prng.di.unimi.it/
  * @see https://vigna.di.unimi.it/ftp/papers/ScrambledLinear.pdf
@@ -47,19 +24,24 @@ See <https://creativecommons.org/publicdomain/zero/1.0/>.
 
 */
 
+/** A generator, which returns a number in [0, 1) with 32 bits of precision when called. */
 export interface RandomXoshiro {
 	(): number;
+	/** Returns an integer in [0, 2^32). */
 	uint32: () => number;
+	/** Returns a number in [0, 1) with 53 bits of precision, from two steps of the generator. */
 	fract53: () => number;
 	version: string;
+	/** The seed as passed, or the time that stood in for it. */
 	seed: number;
 }
 
 /**
- * Seeded pseudo-random number generator using the Xoshiro128** algorithm.
- * DO NOT USE when security matters, use webcrypto APIs instead.
+ * Creates a generator whose sequence `seed` decides. Not for security: use
+ * `crypto.getRandomValues` there.
  *
- * @see https://prng.di.unimi.it/
+ * @param seed - truncated to a 32-bit integer, so `0.2` and `0.7` both give the sequence of `0`.
+ * Defaults to `Date.now()`.
  */
 export const create_random_xoshiro = (seed?: number): RandomXoshiro => {
 	const actual_seed = seed ?? Date.now();
@@ -109,10 +91,7 @@ export const create_random_xoshiro = (seed?: number): RandomXoshiro => {
 	return random;
 };
 
-/**
- * Expands a 32-bit state by one step using the SplitMix32 algorithm,
- * producing the four state words needed by Xoshiro128**.
- */
+/** One step of SplitMix32: a mixed `value`, and the `state` to pass to the next step. */
 const splitmix32_next = (prev_state: number): { value: number; state: number } => {
 	const next_state = (prev_state + 0x9e3779b9) | 0;
 	let z = next_state;

@@ -1,10 +1,6 @@
 /**
- * Generic concurrent DAG executor.
- *
- * Executes nodes in a dependency graph with configurable concurrency,
- * failure handling, and skip semantics. Nodes without dependency edges
- * run in parallel (up to max_concurrency). Dependencies are respected
- * via per-node deferreds.
+ * A concurrent executor for a dependency graph: `run_dag` runs each node once the nodes it depends
+ * on are done.
  *
  * @module
  */
@@ -12,76 +8,77 @@
 import { AsyncSemaphore, create_deferred, type Deferred } from './async.ts';
 import { topological_sort, type Sortable } from './sort.ts';
 
-/**
- * Minimum shape for a DAG node.
- */
 export interface DagNode extends Sortable {
 	id: string;
 	depends_on?: Array<string>;
 }
 
-/**
- * Options for running a DAG.
- */
 export interface DagOptions<T extends DagNode> {
-	/** Nodes to execute. */
 	nodes: Array<T>;
-	/** Execute a node. Throw on failure. */
+	/** Runs a node, which fails if this throws or rejects. */
 	execute: (node: T) => Promise<void>;
-	/** Called after a node fails. For observability — the error is already recorded. */
+	/** Called after a node fails, for observability: the failure is already recorded. */
 	on_error?: (node: T, error: Error) => Promise<void>;
-	/** Called when a node is skipped (pre-skip or dependency failure). */
+	/**
+	 * Called when a node is skipped, with the `reason` `'pre-skipped'` (by `should_skip`),
+	 * `'dependency failed'`, or `'stopped'` (by `stop_on_failure`).
+	 */
 	on_skip?: (node: T, reason: string) => Promise<void>;
-	/** Return true to skip a node without executing. Dependents still proceed. */
+	/**
+	 * Whether to skip a node, asked once the nodes it depends on are done, even if one of them
+	 * failed. The nodes that depend on it treat it as succeeded.
+	 */
 	should_skip?: (node: T) => boolean;
-	/** Maximum concurrent executions. Default: Infinity. */
+	/**
+	 * How many nodes may execute at once. With `0`, a node that would run waits forever.
+	 * @default Infinity
+	 */
 	max_concurrency?: number;
-	/** Stop starting new nodes on first failure. Default: true. */
+	/**
+	 * Whether the first failure stops new nodes from starting. Those already running finish.
+	 * When `false`, a failure skips only the nodes that depend on it.
+	 * @default true
+	 */
 	stop_on_failure?: boolean;
-	/** Skip internal graph validation (caller already validated). */
+	/**
+	 * Skips the check for duplicate ids, missing dependencies, and cycles, for nodes that
+	 * `topological_sort` has already accepted. On a cycle the run then never settles.
+	 * @default false
+	 */
 	skip_validation?: boolean;
 }
 
-/**
- * Result for a single node.
- */
 export interface DagNodeResult {
 	id: string;
 	status: 'completed' | 'failed' | 'skipped';
+	/** The message of what `execute` threw. */
 	error?: string;
+	/** How long `execute` took, without the wait to start. `0` for a skipped node. */
 	duration_ms: number;
 }
 
-/**
- * Result of a DAG execution.
- */
 export interface DagResult {
-	/** Whether all executed nodes succeeded. */
+	/** Whether the graph was valid and no node failed. Skipped nodes don't count against it. */
 	success: boolean;
-	/** Per-node results. */
+	/** The results by node id, empty for an invalid graph. */
 	results: Map<string, DagNodeResult>;
-	/** Number of nodes that completed successfully. */
 	completed: number;
-	/** Number of nodes that failed. */
 	failed: number;
-	/** Number of nodes that were skipped. */
 	skipped: number;
-	/** Total execution time in milliseconds. */
 	duration_ms: number;
-	/** Error message if any nodes failed. */
+	/**
+	 * What makes the graph invalid, or how many nodes failed. Each node's own error is in `results`.
+	 */
 	error?: string;
 }
 
 /**
- * Execute nodes in a dependency graph concurrently.
+ * Runs `execute` on each node of a dependency graph, concurrently, once the nodes it depends on
+ * are done. A failure skips the nodes that depend on it, and by default every node not yet started.
  *
- * Independent nodes (no unmet dependencies) run in parallel up to
- * `max_concurrency`. When a node completes, its dependents become
- * eligible to start. Failure cascading and stop-on-failure are handled
- * per the options.
- *
- * @param options - DAG execution options
- * @returns aggregated result with per-node details
+ * A failed node and an invalid graph are reported in the result, not thrown, and an invalid graph
+ * runs nothing. The callbacks other than `execute` must not throw: `run_dag` then rejects while
+ * other nodes go on running, and more may start.
  */
 export const run_dag = async <T extends DagNode>(options: DagOptions<T>): Promise<DagResult> => {
 	const {
@@ -154,7 +151,7 @@ export const run_dag = async <T extends DagNode>(options: DagOptions<T>): Promis
 			await Promise.all(deps.map((d) => deferreds.get(d)!.promise));
 		}
 
-		// Pre-skip check (e.g., pipeline step.skip or change.action === 'skip')
+		// Pre-skip check
 		if (should_skip?.(node)) {
 			return skip_node(node, 'ok', 'pre-skipped');
 		}

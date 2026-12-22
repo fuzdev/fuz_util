@@ -199,7 +199,7 @@ See `docs/benchmark.md` for full documentation.
 
 ### Other
 
-- `random.ts`, `random_alea.ts` - random number generation
+- `random.ts`, `random_xoshiro.ts`, `random_alea.ts` - random number generation
 - `colors.ts` - RGB/HSL/hex conversions and `parse_hue`; `Hue` is degrees
   [0, 360), shared with `oklch.ts`
 - `oklch.ts` - OKLCH/OKLab ↔ sRGB conversions, sRGB gamut checks and safe

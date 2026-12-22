@@ -10,13 +10,38 @@ const DEFAULT_GITHUB_API_VERSION_HEADER = '2022-11-28';
 
 export interface FetchValueOptions<TValue, TParams = undefined> {
 	/**
-	 * The `request.headers` take precedence over the headers computed from other options.
+	 * Options for the `Request`. Its `method`, `body`, and `headers` take precedence over what the
+	 * other options set.
 	 */
 	request?: RequestInit;
+	/**
+	 * Sent as the JSON body, which is `{}` when a method other than `GET` or `HEAD` has no
+	 * `params`. The method defaults to `POST` when `params` is truthy, and to `GET`
+	 * otherwise. A `GET` or `HEAD` sends no `params`: put them in the URL.
+	 */
 	params?: TParams;
+	/**
+	 * Maps the response's body to the returned `value`. The body is decoded as JSON, or as text
+	 * when the response has a content type that isn't JSON. A cached value is stored parsed, so
+	 * `parse` isn't called for it.
+	 */
 	parse?: (v: any) => TValue;
+	/** Sent as a `Bearer` token in the `authorization` header. */
 	token?: string | null;
+	/**
+	 * Holds the values of successful responses, for the caller to keep and share between calls.
+	 *
+	 * The key is only the method, the URL, and `params` (`to_fetch_value_cache_key`). Requests
+	 * that differ in anything else, such as `token`, `parse`, `request.body`, or
+	 * `request.headers`, share an entry, so give them separate caches.
+	 */
 	cache?: FetchValueCache | null;
+	/**
+	 * Whether to return a cached value without a request, however old it is. When `false`, the
+	 * request carries the cached `etag` or `last-modified`, and the cached value is returned when
+	 * the server answers 304.
+	 * @default false
+	 */
 	return_early_from_cache?: boolean; // TODO name?
 	log?: Logger;
 	/**
@@ -28,31 +53,18 @@ export interface FetchValueOptions<TValue, TParams = undefined> {
 }
 
 /**
- * Specializes `fetch` with some slightly different behavior and additional features:
+ * Calls `fetch` with JSON defaults and an optional cache, and returns the decoded body, or a
+ * failed `Result` for a response whose status isn't ok.
  *
- * - throws on ratelimit errors to mitigate unintentional abuse
- * - optional `parse` function called on the return value
- * - optional cache (different from the browser cache,
- * 	 the caller can serialize it so e.g. dev setups can avoid hitting the network)
- * - optional simplified API for authorization and data types
- *   (you can still provide headers directly)
+ * A failed result's `message` is the response's status text, which can be empty. Network errors,
+ * a body that isn't valid JSON when JSON is expected, and errors from `parse` are thrown.
  *
- * Unlike `fetch`, this throws on ratelimits (status code 429)
- * to halt whatever is happening in its tracks to avoid accidental abuse,
- * but returns a `Result` in all other cases.
- * Handling ratelimit headers with more sophistication gets tricky because behavior
- * differs across services.
- * (e.g. Mastodon returns an ISO string for `x-ratelimit-reset`,
- * but GitHub returns `Date.now()/1000`,
- * and other services may do whatever, or even use a different header)
+ * The returned `headers` are the response's, or for a cached value only its `etag` or
+ * `last-modified`.
  *
- * It's also stateless to avoid the complexity and bugs,
- * so we don't try to track `x-ratelimit-remaining` per domain.
- *
- * If the `value` is cached, only the cached safe subset of the `headers` are returned.
- * (currently just `etag` and `last-modified`)
- * Otherwise the full `res.headers` are included.
- * @mutates options.cache - calls `cache.set()` to store fetched results if cache is provided
+ * @throws Error on a 429, to halt a caller that would go on making requests. A rate limit
+ * signalled by another status, such as 403, is a failed result.
+ * @mutates options.cache - stores the parsed value of each successful response
  */
 export const fetch_value = async <TValue = any, TParams = undefined>(
 	url: string | URL,
@@ -157,9 +169,7 @@ export const fetch_value = async <TValue = any, TParams = undefined>(
 	return { ok: true, value: parsed, headers: res.headers };
 };
 
-/**
- * Returns a subset of headers that are safe to store in a `fetch_value` cache.
- */
+/** The headers a cache item keeps of its response, its `etag` or `last-modified`. */
 const to_cached_headers = (cached: FetchValueCacheItem): Headers => {
 	const headers = new Headers();
 	if (cached.etag) {
@@ -189,6 +199,7 @@ export type FetchValueCacheKey = Flavored<s.Infer<typeof FetchValueCacheKey>, 'F
 /**
  * A cached `fetch_value` response. `params` is absent when the request had none,
  * and `value` when `parse` returned `undefined`, because `serialize_cache` drops them.
+ * The schema drops unknown keys.
  */
 export interface FetchValueCacheItem {
 	key: string;
@@ -199,9 +210,6 @@ export interface FetchValueCacheItem {
 	last_modified: string | null;
 }
 
-/**
- * Drops unknown keys, as `deserialize_cache` reads them.
- */
 export const FetchValueCacheItem: s.Schema<FetchValueCacheItem, FetchValueCacheItem> =
 	s.strip_object({
 		key: FetchValueCacheKey,
@@ -229,7 +237,9 @@ export const to_fetch_value_cache_key = (
 };
 
 /**
- * Converts `FetchValueCache` to a JSON string.
+ * Converts `FetchValueCache` to a JSON string that `deserialize_cache` reads. A `value` is
+ * stored as JSON, so a `Map` that `parse` returned comes back as an empty object, and a `Date` as a
+ * string.
  */
 export const serialize_cache = (cache: FetchValueCache): string =>
 	JSON.stringify(Array.from(cache.entries()));
@@ -238,8 +248,8 @@ export const serialize_cache = (cache: FetchValueCache): string =>
  * Converts a serialized cache string to a `FetchValueCache`,
  * validating each key and item.
  *
- * @throws SchemaError - when a key or an item doesn't match; the path of each issue
- * starts with the entry's cache key, or with the entry's index when the key itself is invalid
+ * @throws SchemaError when a key or an item doesn't match. The path of each issue starts with the
+ * entry's cache key, or with the entry's index when the key itself is invalid.
  */
 export const deserialize_cache = (serialized: string): FetchValueCache => {
 	const cache: FetchValueCache = new Map();

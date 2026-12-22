@@ -1,13 +1,9 @@
 /**
- * BLAKE3 cryptographic hashing via `@fuzdev/blake3-wasm`.
+ * Synchronous BLAKE3 hashing, by `@fuzdev/blake3-wasm`.
  *
- * Synchronous and fast. Returns hex-encoded 256-bit (32-byte) digests.
- * WASM initialization starts eagerly on import. Await `blake3_ready` before first use
- * in browser contexts where the WASM must be fetched asynchronously.
- *
- * Importing this module costs the WASM binary. Code that only validates the
- * shape of a hash wants `is_fact_hash` and `FACT_HASH_EXACT` from
- * `hash_schemas.ts`, which is WASM-free.
+ * In a browser, importing this module starts fetching the WASM binary, and `hash_blake3` throws
+ * until it's ready: await `blake3_ready` before the first hash. Code that only validates a hash
+ * imports `hash_schemas.ts`, which has no WASM.
  *
  * @module
  */
@@ -18,17 +14,13 @@ import { to_hex } from './hex.ts';
 import { to_bytes } from './bytes.ts';
 
 /**
- * Resolves when the BLAKE3 WASM module is initialized and ready.
- * Initialization starts eagerly on import. Idempotent — safe to await multiple times.
- * In Node.js/Deno (sync init), this resolves immediately.
+ * Resolves once `hash_blake3` can be called, which on Node is as soon as this module is imported.
+ * Rejects if a browser fails to load the WASM.
  */
 export const blake3_ready = init();
 
 /**
- * Computes a BLAKE3 hash synchronously.
- *
- * @param data - String or binary data to hash. Strings are UTF-8 encoded.
- * @returns 64-character hexadecimal hash string (32 bytes)
+ * The BLAKE3 hash of `data`, as 64 lowercase hex characters. A string is hashed as its UTF-8 bytes.
  */
 export const hash_blake3 = (data: Uint8Array | BufferSource | string): string =>
 	to_hex(hash(to_bytes(data)));
