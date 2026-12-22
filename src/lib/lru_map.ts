@@ -1,68 +1,43 @@
-/**
- * Optional hook invoked when an entry is evicted due to capacity overflow.
- * Not called on `delete()` or `clear()`.
- *
- * Called AFTER the new entry is inserted, so the map is already in its post-`set` state
- * when the callback runs. A throwing callback does not leave the map inconsistent —
- * the eviction and insertion are already committed.
- */
 export type LruMapOnEvict<K, V> = (key: K, value: V) => void;
 
-/**
- * Options for `LruMap`.
- */
 export interface LruMapOptions<K, V> {
 	/**
-	 * Called with the evicted `(key, value)` when a `set()` exceeds `capacity`.
-	 * Fires after the new entry is inserted. Not called on `delete()` or `clear()`.
+	 * Called with the entry that a `set` evicted to make room. It isn't called for a value that
+	 * `delete` or `clear` removes, or that `set` overwrites.
+	 *
+	 * It runs after the new entry is inserted, so if it throws, `set` throws with the map
+	 * already updated.
 	 */
 	on_evict?: LruMapOnEvict<K, V>;
 }
 
 /**
- * Bounded LRU (least-recently-used) map with a hard `capacity`.
+ * A map of at most `capacity` entries, which evicts the least recently used one to make room
+ * for a new key. `get` and `set` count as a use. `has`, `peek`, and iterating don't.
  *
- * Behaves like `Map` for `get`/`set`/`has`/`delete`/`size`/iteration, with these differences:
- *
- * - Inserting a new key when `size === capacity` evicts the least-recently-used entry.
- * - `get(key)` marks the entry as most-recently-used.
- * - `set(key, value)` marks the entry as most-recently-used (including when overwriting).
- * - `has(key)` does NOT mark as used (matches `Map` parity).
- * - `peek(key)` reads without marking as used.
- *
- * Iteration order is LRU → MRU, matching `Map`'s insertion-order guarantee where "insertion"
- * is redefined as "last use".
- *
- * Implementation uses a single backing `Map` and relies on its insertion-order iteration —
- * on use, the entry is deleted and re-inserted to move it to the MRU end.
- *
- * Iterators (`keys()`, `values()`, `entries()`, `[Symbol.iterator]`) are live views over the
- * backing `Map`, not snapshots. Per the ECMAScript `Map` iteration spec, calling `get(key)` or
- * `set(existing_key, …)` during iteration moves that entry to the MRU end and causes it to be
- * re-visited later in the same iteration. If you need a stable view while mutating, copy first
- * (e.g. `[...lru.entries()]`).
+ * Iteration goes from the least to the most recently used. As with `Map`, an iterator is a
+ * live view: a `get` or `set` during iteration moves the entry to the end, where the same
+ * iteration reaches it again, so a loop that gets every key never ends. Iterate over a copy
+ * instead, such as `[...lru.entries()]`.
  *
  * @example
  * ```ts
- * const cache = new LruMap<string, Buffer>(100, {
- *   on_evict: (key, value) => value.release(),
+ * const cache = new LruMap<string, ImageBitmap>(100, {
+ *   on_evict: (_key, bitmap) => bitmap.close(),
  * });
- * cache.set('a.png', buf_a);
- * cache.set('b.png', buf_b);
- * cache.get('a.png'); // refreshes 'a.png' as most-recently-used
+ * cache.set('a.png', bitmap_a);
+ * cache.set('b.png', bitmap_b);
+ * cache.get('a.png'); // 'b.png' is now the least recently used
  * ```
  */
 export class LruMap<K, V> {
 	readonly capacity: number;
 
+	/** In order of use, since a use deletes the entry and inserts it again at the end. */
 	readonly #map: Map<K, V> = new Map();
 	readonly #on_evict: LruMapOnEvict<K, V> | undefined;
 
-	/**
-	 * @param capacity - maximum number of entries; must be a positive integer
-	 * @param options - optional `on_evict` hook
-	 * @throws Error if `capacity` is not a positive integer
-	 */
+	/** @throws Error if `capacity` is not a positive integer */
 	constructor(capacity: number, options?: LruMapOptions<K, V>) {
 		if (!(capacity >= 1) || !Number.isInteger(capacity)) {
 			throw new Error(`LruMap capacity must be a positive integer, got ${capacity}`);
@@ -75,10 +50,7 @@ export class LruMap<K, V> {
 		return this.#map.size;
 	}
 
-	/**
-	 * Returns the value for `key` and marks it as most-recently-used.
-	 * @mutates this - moves `key` to the MRU end of the recency order (a query-shaped name that isn't a pure read)
-	 */
+	/** Returns the value for `key` and marks it as most recently used, which `peek` doesn't. */
 	get(key: K): V | undefined {
 		const map = this.#map;
 		const value = map.get(key);
@@ -89,24 +61,19 @@ export class LruMap<K, V> {
 		return value;
 	}
 
-	/**
-	 * Returns the value for `key` without affecting eviction order.
-	 */
+	/** Returns the value for `key` without affecting eviction order. */
 	peek(key: K): V | undefined {
 		return this.#map.get(key);
 	}
 
-	/**
-	 * Returns `true` if `key` is present. Does NOT mark as used (matches `Map`).
-	 */
+	/** Checks for `key` without affecting eviction order. */
 	has(key: K): boolean {
 		return this.#map.has(key);
 	}
 
 	/**
-	 * Sets `value` for `key` and marks it as most-recently-used.
-	 * Evicts the least-recently-used entry when inserting a new key at capacity.
-	 * The `on_evict` hook (if any) fires AFTER the new entry is inserted.
+	 * Sets `value` for `key` and marks it as most recently used. A new key at capacity evicts
+	 * the least recently used entry.
 	 */
 	set(key: K, value: V): this {
 		const map = this.#map;

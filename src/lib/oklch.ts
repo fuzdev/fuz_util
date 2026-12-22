@@ -4,10 +4,11 @@
  * The tuple-returning conversions allocate a fresh array per call, which is
  * fine for most uses. Per-pixel or per-frame callers (a canvas gamut plane, a
  * live chroma clamp) should use `oklch_to_srgb_into`, which writes into a
- * caller-owned array. The gamut helpers allocate nothing.
+ * caller-owned array. The gamut helpers create no arrays.
  *
- * Matrices and constants follow css-color-4 and Björn Ottosson's reference
- * implementation.
+ * The matrices are Björn Ottosson's, from https://bottosson.github.io/posts/oklab/.
+ * css-color-4 recalculates them, and a color converted from sRGB differs from the
+ * spec's by less than 1e-7 in each OKLab component.
  *
  * @module
  */
@@ -16,7 +17,7 @@ import type { Flavored } from '@fuzdev/fuz_schema/schema.ts';
 import type { Hue, Lightness } from './colors.ts';
 import { round } from './maths.ts';
 
-/** OKLCH chroma, 0 or more and unbounded; sRGB colors stay below about 0.37. */
+/** OKLCH chroma, 0 or more and unbounded. sRGB colors reach about 0.322, at magenta. */
 export type Chroma = Flavored<number, 'Chroma'>;
 
 /** A color in OKLCH: lightness in [0, 1], chroma ≥ 0 (unbounded), hue in degrees. */
@@ -26,17 +27,16 @@ export type Oklch = [lightness: Lightness, chroma: Chroma, hue: Hue];
 export type Oklab = [lightness: Lightness, a: number, b: number];
 
 /**
- * An RGB color with components in the unit interval [0, 1].
- * Values are gamma-encoded sRGB unless a function documents linear-light.
- * Out-of-gamut results are not clamped, so components may fall outside [0, 1].
+ * A gamma-encoded sRGB color with components in [0, 1]. Conversions don't clamp, so an
+ * out-of-gamut color has components outside that range. One below about -0.04 differs from
+ * CSS's, since css-color-4 mirrors the gamma curve below 0 and this module extends its linear part.
  */
 export type RgbUnit = [r: number, g: number, b: number];
 
 /**
- * Clamps an OKLCH color the way the browser clamps a computed `oklch()`:
- * lightness to [0, 1] and chroma to 0 or more. Derived values can overshoot
- * an end, and the browser renders the clamped color, so anything measuring
- * the rendered color has to clamp too.
+ * Clamps an OKLCH color as CSS clamps an `oklch()` value: lightness to [0, 1] and chroma
+ * to 0 or more. Derived values can overshoot an end, and the browser renders the clamped
+ * color, so anything measuring the rendered color has to clamp too.
  */
 export const clamp_oklch = ([lightness, chroma, hue]: Readonly<Oklch>): Oklch => [
 	Math.min(Math.max(lightness, 0), 1),
@@ -47,21 +47,14 @@ export const clamp_oklch = ([lightness, chroma, hue]: Readonly<Oklch>): Oklch =>
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 
-/**
- * Converts a gamma-encoded sRGB component in [0, 1] to linear-light.
- */
+/** Converts a gamma-encoded sRGB component in [0, 1] to linear-light. */
 export const srgb_component_to_linear = (c: number): number =>
 	c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 
-/**
- * Converts a linear-light sRGB component to gamma-encoded in [0, 1].
- */
+/** Converts a linear-light sRGB component in [0, 1] to gamma-encoded. */
 export const linear_component_to_srgb = (c: number): number =>
 	c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055;
 
-/**
- * Converts gamma-encoded sRGB to OKLab.
- */
 export const srgb_to_oklab = ([r, g, b]: Readonly<RgbUnit>): Oklab => {
 	const rl = srgb_component_to_linear(r);
 	const gl = srgb_component_to_linear(g);
@@ -82,7 +75,7 @@ export const srgb_to_oklab = ([r, g, b]: Readonly<RgbUnit>): Oklab => {
 	];
 };
 
-// the shared OKLab -> sRGB core, on scalars so no caller allocates an intermediate tuple
+/** The shared OKLab to sRGB core, on scalars so no caller allocates an intermediate tuple. */
 const lab_to_srgb_into = (lightness: number, a: number, b: number, out: RgbUnit): RgbUnit => {
 	const l_ = lightness + 0.3963377774 * a + 0.2158037573 * b;
 	const m_ = lightness - 0.1055613458 * a - 0.0638541728 * b;
@@ -98,21 +91,18 @@ const lab_to_srgb_into = (lightness: number, a: number, b: number, out: RgbUnit)
 	return out;
 };
 
-/**
- * Converts OKLab to gamma-encoded sRGB.
- *
- * @returns components that may fall outside [0, 1] when the color is out of gamut
- */
 export const oklab_to_srgb = ([lightness, a, b]: Readonly<Oklab>): RgbUnit =>
 	lab_to_srgb_into(lightness, a, b, [0, 0, 0]);
 
-// below this chroma the hue is noise - the rounded published matrices leave sRGB grays
-// with chroma near 4e-8, while a one-step 8-bit tint is near 1e-3
+/**
+ * The chroma below which a hue is noise. The rounded matrices leave sRGB grays with chroma up
+ * to about 4e-8, while a gray with one channel moved by one 8-bit step has at least 1e-3.
+ */
 const ACHROMATIC_CHROMA = 1e-6;
 
 /**
- * Converts OKLab to OKLCH. Hue is normalized to [0, 360); an achromatic color
- * (chroma below the float noise of the conversion matrices) gets hue 0.
+ * Converts OKLab to OKLCH, with the hue in [0, 360). An achromatic color, one with chroma
+ * below 1e-6, gets hue 0.
  */
 export const oklab_to_oklch = ([lightness, a, b]: Readonly<Oklab>): Oklch => {
 	const chroma = Math.hypot(a, b);
@@ -120,34 +110,21 @@ export const oklab_to_oklch = ([lightness, a, b]: Readonly<Oklab>): Oklch => {
 	return [lightness, chroma, hue];
 };
 
-/**
- * Converts OKLCH to OKLab.
- */
 export const oklch_to_oklab = ([lightness, chroma, hue]: Readonly<Oklch>): Oklab => [
 	lightness,
 	chroma * Math.cos(hue * DEG_TO_RAD),
 	chroma * Math.sin(hue * DEG_TO_RAD)
 ];
 
-/**
- * Converts gamma-encoded sRGB to OKLCH.
- */
+/** Converts sRGB to OKLCH. A gray gets hue 0, as in `oklab_to_oklch`. */
 export const srgb_to_oklch = (rgb: Readonly<RgbUnit>): Oklch => oklab_to_oklch(srgb_to_oklab(rgb));
 
-/**
- * Converts OKLCH to gamma-encoded sRGB.
- *
- * @returns components that may fall outside [0, 1] when the color is out of gamut
- */
 export const oklch_to_srgb = (lch: Readonly<Oklch>): RgbUnit => oklch_to_srgb_into(lch, [0, 0, 0]);
 
 /**
- * Converts OKLCH to gamma-encoded sRGB, writing into `out` instead of allocating.
- * For hot loops like per-pixel canvas fills; `out` may be reused across calls.
+ * Converts OKLCH to sRGB like `oklch_to_srgb`, writing into `out` and returning it instead of
+ * allocating. For hot loops like per-pixel canvas fills.
  *
- * @param lch - the color to convert
- * @param out - the array to write the sRGB components into
- * @returns `out`, with components that may fall outside [0, 1] when the color is out of gamut
  * @mutates out - overwrites all three components
  */
 export const oklch_to_srgb_into = (lch: Readonly<Oklch>, out: RgbUnit): RgbUnit => {
@@ -157,13 +134,16 @@ export const oklch_to_srgb_into = (lch: Readonly<Oklch>, out: RgbUnit): RgbUnit 
 	return lab_to_srgb_into(lch[0], chroma * Math.cos(hue_rad), chroma * Math.sin(hue_rad), out);
 };
 
-// float-noise tolerance at the gamut boundary
+/**
+ * How far outside [0, 1] a component may be and still count as in gamut. The rounded matrices
+ * carry an sRGB color up to about 1.7e-6 outside.
+ */
 const GAMUT_EPSILON = 1e-6;
 
-// scratch for the gamut checks - safe to share because they're synchronous and never reenter
+/** Scratch for the gamut checks, shared because they're synchronous and never reenter. */
 const scratch_rgb: RgbUnit = [0, 0, 0];
 
-// the allocation-free gamut core, on OKLab scalars so callers can hoist the hue's cos/sin
+/** The gamut check on OKLab scalars, so callers can compute the hue's cos and sin once. */
 const lab_in_srgb_gamut = (lightness: number, a: number, b: number, epsilon: number): boolean => {
 	lab_to_srgb_into(lightness, a, b, scratch_rgb);
 	const min = -epsilon;
@@ -180,9 +160,9 @@ const lab_in_srgb_gamut = (lightness: number, a: number, b: number, epsilon: num
 
 /**
  * Checks whether an OKLCH color converts to sRGB with all components inside [0, 1].
- * Allocates nothing, so it's safe in hot loops.
  *
- * @param epsilon - tolerance for float noise at the gamut boundary
+ * @param epsilon - how far outside [0, 1] a component may be. The default refuses some colors
+ *   at the edge of sRGB, such as `srgb_to_oklch([1, 1, 0])`, which 1e-5 accepts.
  */
 export const oklch_in_srgb_gamut = (lch: Readonly<Oklch>, epsilon = GAMUT_EPSILON): boolean => {
 	// indexed for the same reason as `oklch_to_srgb_into`
@@ -192,17 +172,15 @@ export const oklch_in_srgb_gamut = (lch: Readonly<Oklch>, epsilon = GAMUT_EPSILO
 };
 
 /**
- * Finds the largest chroma at a given OKLCH lightness and hue such that every
- * chroma below it is also inside the sRGB gamut. Returns 0 when the lightness
- * itself is out of range. Allocates nothing.
+ * Finds how far chroma can rise from 0, at an OKLCH lightness and hue, before the color
+ * leaves the sRGB gamut. Returns 0 for a lightness of 0 or below, or 1 or above.
  *
- * This is deliberately the *safe* maximum for ramps, not the outermost gamut
- * intersection: the sRGB gamut is non-convex in OKLab (most visibly near the
- * blue primary), so the constant-(L, H) chroma ray can exit and re-enter the
- * gamut. A ramp needs the whole `[0, C]` segment representable, so the scan
- * stops at the first exit.
+ * This is the safe maximum for a ramp, and a larger chroma can be in gamut again. The sRGB
+ * gamut isn't convex in OKLab, most visibly near the blue primary, so rising chroma can
+ * leave it and re-enter. A ramp needs every chroma up to its maximum to be representable,
+ * so the scan stops at the first exit it finds.
  *
- * @param precision - terminate when the refinement interval is smaller than this
+ * @param precision - how far below the exit the result may be. At 0 the search never ends.
  */
 export const oklch_max_srgb_chroma = (lightness: Lightness, hue: Hue, precision = 1e-5): Chroma => {
 	if (lightness <= 0 || lightness >= 1) return 0;
@@ -248,7 +226,7 @@ const OKLCH_STRING_MATCHER = new RegExp(
 	'iu'
 );
 
-// css-color-4 reference ranges: 100% lightness is 1 and 100% chroma is 0.4
+/** `percent_base` is the value of 100%, in css-color-4 1 for lightness and 0.4 for chroma. */
 const parse_oklch_component = (raw: string, percent_base: number): number => {
 	if (raw.toLowerCase() === 'none') return 0;
 	if (raw.endsWith('%')) return (Number(raw.slice(0, -1)) / 100) * percent_base;
@@ -256,11 +234,12 @@ const parse_oklch_component = (raw: string, percent_base: number): number => {
 };
 
 /**
- * Parses a CSS `oklch()` string, with or without the `oklch(` wrapper.
- * Accepts percentages, a `deg` hue unit, `none` components (as 0), and
- * exponents. The alpha channel is accepted and ignored.
+ * Parses a CSS `oklch()` string, with or without the `oklch(` wrapper. A `none` component
+ * becomes 0, and an alpha is accepted and ignored. CSS also clamps lightness and chroma, and
+ * this doesn't: use `clamp_oklch`.
  *
- * @throws Error if the string isn't an `oklch()` color
+ * @throws Error if the string has another form, which includes valid CSS such as `calc()`,
+ *   a relative color, and a hue in a unit other than `deg`
  */
 export const parse_oklch_string = (value: string): Oklch => {
 	const match = OKLCH_STRING_MATCHER.exec(value);

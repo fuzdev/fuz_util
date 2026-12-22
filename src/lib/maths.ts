@@ -1,97 +1,58 @@
-/**
- * Returns `n` bounded to `min` and `max`.
- */
 export const clamp = (n: number, min: number, max: number): number =>
 	Math.min(Math.max(n, min), max);
 
-/**
- * Linear interpolation between `a` and `b` by `amount`.
- */
+/** Linear interpolation from `a` to `b`, extrapolating for an `amount` outside [0, 1]. */
 export const lerp = (a: number, b: number, amount: number): number => (1 - amount) * a + amount * b;
 
 /**
- * Rounds a number to a specified number of decimal places.
+ * Rounds to a number of decimal places, with `Math.round` on `n * 10 ** decimals`. So
+ * `round(-1.5, 0)` is -1, and `round(1.005, 2)` is 1, since the product is just under 100.5.
  */
 export const round = (n: number, decimals: number): number => {
 	const mult = 10 ** decimals;
 	return Math.round(n * mult) / mult;
 };
 
-/**
- * golden ratio/mean constants, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** The golden ratio, `(1 + Math.sqrt(5)) / 2`: https://wikipedia.org/wiki/Golden_ratio */
 export const GR = 1.618033988749895;
-/**
- * golden ratio/mean constants, `1/GR`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `1 / GR`, the inverse of the golden ratio. */
 export const GR_i = 0.6180339887498948;
-/**
- * golden ratio/mean constants, `GR**2`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `GR ** 2` */
 export const GR_2 = 2.618033988749895;
-/**
- * golden ratio/mean constants, `1/(GR**2)`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `1 / GR ** 2` */
 export const GR_2i = 0.38196601125010515;
-/**
- * golden ratio/mean constants, `GR**3`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `GR ** 3` */
 export const GR_3 = 4.23606797749979;
-/**
- * golden ratio/mean constants, `1/(GR**3)`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `1 / GR ** 3` */
 export const GR_3i = 0.2360679774997897;
-/**
- * golden ratio/mean constants, `GR**4`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `GR ** 4` */
 export const GR_4 = 6.854101966249686;
-/**
- * golden ratio/mean constants, `1/(GR**4)`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `1 / GR ** 4` */
 export const GR_4i = 0.14589803375031543;
-/**
- * golden ratio/mean constants, `GR**5`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `GR ** 5` */
 export const GR_5 = 11.090169943749476;
-/**
- * golden ratio/mean constants, `1/(GR**5)`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `1 / GR ** 5` */
 export const GR_5i = 0.09016994374947422;
-/**
- * golden ratio/mean constants, `GR**6`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `GR ** 6` */
 export const GR_6 = 17.944271909999163;
-/**
- * golden ratio/mean constants, `1/(GR**6)`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `1 / GR ** 6` */
 export const GR_6i = 0.0557280900008412;
-/**
- * golden ratio/mean constants, `GR**7`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `GR ** 7` */
 export const GR_7 = 29.03444185374864;
-/**
- * golden ratio/mean constants, `1/(GR**7)`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `1 / GR ** 7` */
 export const GR_7i = 0.03444185374863302;
-/**
- * golden ratio/mean constants, `GR**8`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `GR ** 8` */
 export const GR_8 = 46.978713763747805;
-/**
- * golden ratio/mean constants, `1/(GR**8)`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `1 / GR ** 8` */
 export const GR_8i = 0.02128623625220818;
-/**
- * golden ratio/mean constants, `GR**9`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `GR ** 9` */
 export const GR_9 = 76.01315561749645;
-/**
- * golden ratio/mean constants, `1/(GR**9)`, useful for scaling: https://wikipedia.org/wiki/Golden_ratio
- */
+/** `1 / GR ** 9` */
 export const GR_9i = 0.013155617496424835;
 
 /**
- * Format a number with fixed decimal places and thousands separators.
+ * Formats a number with fixed decimal places and comma thousands separators. More than 3
+ * decimals get separators too: `format_number(0.12345, 5)` is `0.12,345`.
  */
 export const format_number = (n: number, decimals: number = 2): string => {
 	if (!isFinite(n)) return String(n);

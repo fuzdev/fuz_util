@@ -1,29 +1,20 @@
 export type AsyncStatus = 'initial' | 'pending' | 'success' | 'failure';
 
-/**
- * Waits for the given `duration` before resolving.
- */
+/** Resolves after `duration` milliseconds. */
 export const wait = (duration = 0): Promise<void> =>
 	new Promise((resolve) => setTimeout(resolve, duration));
 
-/**
- * Checks if `value` is a `Promise` (or thenable).
- */
+/** Checks if `value` is a `Promise` (or thenable). */
 export const is_promise = (value: unknown): value is Promise<unknown> =>
 	value != null && typeof (value as Promise<unknown>).then === 'function';
 
-/**
- * A deferred object with a promise and its resolve/reject handlers.
- */
+/** A promise with its `resolve` and `reject`, so other code can settle it. */
 export interface Deferred<T> {
 	promise: Promise<T>;
 	resolve: (value: T) => void;
 	reject: (reason: any) => void;
 }
 
-/**
- * Creates an object with a `promise` and its `resolve`/`reject` handlers.
- */
 export const create_deferred = <T>(): Deferred<T> => {
 	let resolve!: (value: T) => void;
 	let reject!: (reason: any) => void;
@@ -35,12 +26,10 @@ export const create_deferred = <T>(): Deferred<T> => {
 };
 
 /**
- * Runs a function on each item with controlled concurrency.
- * Like `map_concurrent` but doesn't collect results (more efficient for side effects).
+ * Runs `fn` on each item, at most `concurrency` at a time. It's `map_concurrent` without the
+ * results, and handles errors and aborts the same way.
  *
- * @param concurrency - maximum number of concurrent operations
- * @param signal - optional `AbortSignal` to cancel processing
- * @throws Error if `concurrency < 1`
+ * @throws Error if `concurrency` isn't at least 1
  *
  * @example
  * ```ts
@@ -120,12 +109,12 @@ export const each_concurrent = async <T>(
 };
 
 /**
- * Maps over items with controlled concurrency, preserving input order.
+ * Maps over items, at most `concurrency` at a time, with the results in input order.
  *
- * @param concurrency - maximum number of concurrent operations
- * @param signal - optional `AbortSignal` to cancel processing
- * @returns array of results in same order as input
- * @throws Error if `concurrency < 1`
+ * Fails fast: it rejects with the first error, or with the signal's reason on abort. Calls
+ * already running aren't stopped. To stop them on abort, give `signal` to the work in `fn` too.
+ *
+ * @throws Error if `concurrency` isn't at least 1
  *
  * @example
  * ```ts
@@ -207,22 +196,19 @@ export const map_concurrent = async <T, R>(
 };
 
 /**
- * Like `map_concurrent` but collects all results/errors instead of failing fast.
- * Returns an array of settlement objects matching the `Promise.allSettled` pattern.
+ * Like `map_concurrent`, but collects each item's result or error instead of failing fast, as
+ * `Promise.allSettled` does.
  *
  * On abort, resolves with partial results: completed items keep their real settlements
  * and in-flight items are settled as rejected with the abort reason. Items not yet started
  * are left out, so the array can be shorter than the input, and is empty when the signal
  * was already aborted.
  *
- * @param concurrency - maximum number of concurrent operations
- * @param signal - optional `AbortSignal` to cancel processing
- * @returns array of `PromiseSettledResult` objects in input order
- * @throws Error if `concurrency < 1`
+ * @throws Error if `concurrency` isn't at least 1
  *
  * @example
  * ```ts
- * const results = await map_concurrent_settled(urls, 5, fetch);
+ * const results = await map_concurrent_settled(urls, 5, (url) => fetch(url));
  * for (const [i, result] of results.entries()) {
  *   if (result.status === 'fulfilled') {
  *     console.log(`${urls[i]}: ${result.value.status}`);
@@ -310,17 +296,14 @@ export const map_concurrent_settled = async <T, R>(
 };
 
 /**
- * Async semaphore for concurrency limiting.
- *
- * With `Infinity` permits, `acquire()` always resolves immediately.
+ * An async semaphore, which lets at most `permits` holders run at a time. With `Infinity`
+ * permits, `acquire` never waits.
  */
 export class AsyncSemaphore {
 	#permits: number;
 	#waiters: Array<() => void> = [];
 
-	/**
-	 * @throws Error if `permits < 0`
-	 */
+	/** @throws Error if `permits` is negative or `NaN` */
 	constructor(permits: number) {
 		if (!(permits >= 0)) {
 			throw new Error('permits must be >= 0');
@@ -328,6 +311,7 @@ export class AsyncSemaphore {
 		this.#permits = permits;
 	}
 
+	/** Takes a permit, waiting in call order when none is free. */
 	acquire(): Promise<void> {
 		if (this.#permits > 0) {
 			this.#permits--;
@@ -338,6 +322,11 @@ export class AsyncSemaphore {
 		});
 	}
 
+	/**
+	 * Gives a permit back, handing it to the `acquire` that has waited longest.
+	 *
+	 * Call it once per `acquire`. An extra call adds a permit, which raises the limit for good.
+	 */
 	release(): void {
 		const next = this.#waiters.shift();
 		if (next) {

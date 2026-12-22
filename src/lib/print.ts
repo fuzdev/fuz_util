@@ -1,28 +1,26 @@
 import type { Timings } from './timings.ts';
 import type { Logger } from './log.ts';
 
-/**
- * A style name `st` and a `StyleText` take, the subset of Node's `util.styleText` formats that
- * `style_text_ansi` writes.
- */
+/** The styles a `StyleText` such as `st` takes, a subset of Node's `util.styleText` formats. */
 export type StyleName =
 	'blue' | 'bold' | 'cyan' | 'dim' | 'gray' | 'green' | 'magenta' | 'red' | 'white' | 'yellow';
 
-/**
- * Styles text for a terminal. `style_text_ansi` and Node's `util.styleText` are two.
- */
+/** Styles text for a terminal. `style_text_ansi` and Node's `util.styleText` are two. */
 export type StyleText = (format: StyleName, text: string) => string;
 
-// the default foreground, closing every color
+/** The default foreground, closing every color. */
 const COLOR_CLOSE = '\u001b[39m';
-// normal intensity, closing both `bold` and `dim`
+/** Normal intensity, closing both `bold` and `dim`. */
 const INTENSITY_CLOSE = '\u001b[22m';
 
 interface Style {
 	open: string;
 	close: string;
-	// what a close inside the text becomes: a color's is replaced by its open, while an
-	// intensity's is kept and followed by the open, as `bold` and `dim` share their close
+	/**
+	 * What replaces this style's close code inside the text, as in Node. For a color it's the open
+	 * alone. For an intensity it's the close, then the open, because that close ends both `bold`
+	 * and `dim`.
+	 */
 	re_open: string;
 }
 
@@ -33,7 +31,7 @@ const create_intensity = (open: string): Style => ({
 	re_open: INTENSITY_CLOSE + open
 });
 
-// the SGR codes of each style, those of Node's `inspect.colors`
+/** The SGR codes of each style, those of Node's `inspect.colors`. */
 const STYLES: Record<StyleName, Style> = {
 	blue: create_color('\u001b[34m'),
 	bold: create_intensity('\u001b[1m'),
@@ -54,9 +52,7 @@ const STYLES: Record<StyleName, Style> = {
  * colors `c` red again.
  *
  * Only a close of `format`'s own kind re-opens it: a color re-opens after a nested color, and
- * `bold` or `dim` after a nested `bold` or `dim`. The two share one close, normal intensity,
- * so a nested `dim` ends an outer `bold` too, and the outer one's open follows that close
- * rather than replacing it, as in Node.
+ * `bold` or `dim` after a nested `bold` or `dim`.
  *
  * It decides nothing about whether to color: pass it to `configure_print_colors` when coloring,
  * as decided by `log_colors_detect` or otherwise.
@@ -80,8 +76,9 @@ export const style_text_ansi: StyleText = (format, text) => {
 export let st: StyleText = (_, v) => v;
 
 /**
- * Configures the module-level styling function for colored output.
- * @param s - the styler, as `style_text_ansi`, or `null` or `undefined` for plain text
+ * Sets `st`, which the `print_*` functions style with.
+ *
+ * @param s - the styler, such as `style_text_ansi`, or `null` or `undefined` for plain text
  * @returns the styler `st` now is
  */
 export const configure_print_colors = (s: StyleText | null | undefined): StyleText => {
@@ -89,14 +86,14 @@ export const configure_print_colors = (s: StyleText | null | undefined): StyleTe
 	return st;
 };
 
-/**
- * Formats a key-value pair for printing.
- */
+/** Formats a key-value pair as `key(value)`. */
 export const print_key_value = (key: string, value: string | number): string =>
 	st('gray', `${key}(`) + value + st('gray', ')');
 
 /**
- * Formats a `number` of milliseconds for printing.
+ * Formats a duration in milliseconds, like `12,346ms`.
+ *
+ * @param decimals - defaults to 0 for 10 and above, 2 for less than 0.1, and 1 between
  */
 export const print_ms = (ms: number, decimals?: number, separator?: string): string => {
 	const decimal_count = decimals ?? (ms >= 10 ? 0 : ms < 0.1 ? 2 : 1);
@@ -105,7 +102,8 @@ export const print_ms = (ms: number, decimals?: number, separator?: string): str
 };
 
 /**
- * Formats a `number` with separators for improved readability.
+ * Adds thousands separators to a number that's already text, so `1234.5` becomes `1,234.5`. The
+ * sign counts as a digit: `-123` becomes `-,123`.
  */
 export const print_number_with_separators = (v: string, separator = ','): string => {
 	if (!separator) return v;
@@ -121,23 +119,17 @@ export const print_number_with_separators = (v: string, separator = ','): string
 	return s;
 };
 
-/**
- * Formats a `string` for printing.
- */
+/** Formats a string in single quotes, escaping nothing in it. */
 export const print_string = (value: string): string => st('green', `'${value}'`);
 
-/**
- * Formats a `number` for printing.
- */
 export const print_number = (value: number): string => st('cyan', value + '');
 
-/**
- * Formats a `boolean` for printing.
- */
 export const print_boolean = (value: boolean): string => st('yellow', value + '');
 
 /**
- * Formats any value for printing.
+ * Formats a value by its type: an array item by item, and any other object as JSON.
+ *
+ * @throws TypeError for a symbol, or an object `JSON.stringify` refuses, such as one holding a bigint
  */
 export const print_value = (value: unknown): string => {
 	if (Array.isArray(value)) {
@@ -158,9 +150,10 @@ export const print_value = (value: unknown): string => {
 };
 
 /**
- * Formats an error for printing.
- * Because throwing errors and rejecting promises isn't typesafe,
- * don't assume the arg is an `Error` and try to return something useful.
+ * Formats an error as its stack, or as its message when it has no stack. Since anything can be
+ * thrown, it accepts values that aren't errors, such as a string.
+ *
+ * @throws TypeError if `err` is `null`, `undefined`, or can't be converted to a string
  */
 export const print_error = (err: Error): string =>
 	st(
@@ -168,18 +161,14 @@ export const print_error = (err: Error): string =>
 		err.stack ?? ((err.message && `Error: ${err.message}`) || `Unknown error: ${err as any}`)
 	);
 
-/**
- * Formats a timing entry with `key` for printing.
- */
+/** Formats a timing in milliseconds as `12ms ← key`, or `... ← key` when it's `undefined`. */
 export const print_timing = (key: string | number, timing: number | undefined): string =>
 	`${timing === undefined ? '...' : print_ms(timing, undefined)} ${st('gray', '←')} ${st(
 		'gray',
 		key + ''
 	)}`;
 
-/**
- * Prints all timings in a `Timings` object.
- */
+/** Logs each timing at the `debug` level. */
 export const print_timings = (timings: Timings, log: Logger): void => {
 	for (const [key, timing] of timings.entries()) {
 		log.debug(print_timing(key, timing));
