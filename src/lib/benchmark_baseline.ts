@@ -17,16 +17,13 @@ import type { Result } from './result.ts';
 import { to_error_message } from './error.ts';
 import { stats_confidence_interval_from_summary, stats_cv } from './stats.ts';
 
-// Version for forward compatibility - increment when schema changes
+/**
+ * The stored format's version. Raise it when baselines already stored would no longer
+ * read correctly: `benchmark_baseline_parse` refuses any other version.
+ */
 const BASELINE_VERSION = 4;
 
-/**
- * Schema for the effective per-task time budget that produced a sample set.
- * Persisted on every entry so comparison can detect methodology drift.
- * Internal — consumers access the inferred TS type via
- * `BenchmarkBaselineEntry['budget']` or `BenchmarkBudget` from
- * `benchmark_types.ts`.
- */
+/** The stored form of `BenchmarkBudget`, field for field. */
 const BenchmarkBaselineBudget = s.strip_object({
 	duration_ms: s.number,
 	warmup_iterations: s.number,
@@ -36,14 +33,8 @@ const BenchmarkBaselineBudget = s.strip_object({
 });
 
 /**
- * Schema for a single benchmark entry in the baseline.
- *
- * `outlier_ratio` is persisted as a noise signal independent of the
- * post-cleaning `std_dev_ns`/cv: outlier removal *deflates* std_dev (the
- * cleaned set is by construction less variable than the raw set), so cv
- * alone misses runs where a third of the iterations were tail events.
- * `benchmark_baseline_compare` OR-gates `noise_warning` on this field so
- * a noisy raw distribution gets flagged even when the cleaned cv looks tight.
+ * One task in a stored baseline. Its stats mean what they do on `BenchmarkStats`, which
+ * says which of them leave outliers out.
  */
 export const BenchmarkBaselineEntry = s.strip_object({
 	name: s.string,
@@ -64,19 +55,9 @@ export const BenchmarkBaselineEntry = s.strip_object({
 export type BenchmarkBaselineEntry = s.Infer<typeof BenchmarkBaselineEntry>;
 
 /**
- * Schema for the complete baseline file.
- *
- * `metadata` is an opt-in passthrough bag for context that applies to the whole
- * run but isn't part of the comparison math — corpus identity (file counts,
- * total bytes), dependency versions, binary sizes, hardware notes, build flags.
- * Pass it to `benchmark_baseline_create` and read it back from the parsed
- * baseline or the comparison result; it's not interpreted by
- * `benchmark_baseline_compare`. The intended use is to let consumers attach
- * "did this run measure the same thing as the baseline?" context (e.g. corpus
- * shape) without forking the schema, then surface mismatches in their own
- * reporting. fuz_util doesn't surface metadata in comparison output because it
- * has no shape — consumers know what their metadata means and how to display
- * the diff.
+ * A stored set of benchmark results, made by `benchmark_baseline_create`. `timestamp` is
+ * an ISO 8601 string, and `metadata` is the caller's own (see
+ * `BenchmarkBaselineCreateOptions.metadata`).
  */
 export const BenchmarkBaseline = s.strip_object({
 	version: s.number,
@@ -89,9 +70,6 @@ export const BenchmarkBaseline = s.strip_object({
 });
 export type BenchmarkBaseline = s.Infer<typeof BenchmarkBaseline>;
 
-/**
- * Options for `benchmark_baseline_create`, the run-level facts a baseline records.
- */
 export interface BenchmarkBaselineCreateOptions {
 	/** The commit measured, null when unknown. */
 	git_commit: string | null;
@@ -100,12 +78,10 @@ export interface BenchmarkBaselineCreateOptions {
 	/** The JS runtime's version, like `process.version` on Node. */
 	runtime_version: string;
 	/**
-	 * Opt-in passthrough for run-level context (corpus identity, dependency
-	 * versions, binary sizes, hardware notes). Round-trips through serializing
-	 * and parsing and is accessible via
-	 * `BenchmarkBaselineComparisonResult.baseline_metadata`, but is *not*
-	 * interpreted by `benchmark_baseline_compare`, so consumers decide what to
-	 * do with mismatches. Keep values JSON-serializable.
+	 * Context about the whole run for the caller's own use, such as the corpus, dependency
+	 * versions, or hardware. It's stored as JSON and comes back as
+	 * `BenchmarkBaselineComparisonResult.baseline_metadata`. `benchmark_baseline_compare`
+	 * doesn't interpret it, so noticing a mismatch is up to the caller.
 	 */
 	metadata?: Record<string, unknown>;
 }
@@ -119,187 +95,140 @@ export interface BenchmarkBaselineParseError {
 	message: string;
 }
 
-/**
- * Options for comparing against a baseline.
- */
 export interface BenchmarkBaselineCompareOptions {
 	/** The JS runtime's version, compared against the baseline's. */
 	runtime_version: string;
 	/**
-	 * Minimum speedup ratio to consider a regression.
-	 * For example, 1.05 means only flag regressions that are 5% or more slower.
-	 * Default: 1.0 (any statistically significant slowdown is a regression)
+	 * How many times slower a task must be to count as a regression, so 1.2 means at least
+	 * 20% slower. A smaller slowdown counts as unchanged. `min_percent_difference` applies
+	 * too, so with its default a threshold of 1.1 or less has no effect.
+	 * @default 1
 	 */
 	regression_threshold?: number;
 	/**
-	 * Number of days after which to warn about stale baseline.
-	 * Default: undefined (no staleness warning)
+	 * Sets `baseline_stale` when the baseline is more than this many days old. By default
+	 * it's never set.
 	 */
 	staleness_warning_days?: number;
 	/**
-	 * Minimum percentage difference to consider meaningful, as a ratio.
-	 * Passed through to `benchmark_stats_compare`. See `BenchmarkCompareOptions`.
-	 * Default: 0.10 (10%)
+	 * The smallest difference between the two means that counts as a change, faster or
+	 * slower, as a fraction of the faster mean: 0.1 is 10%. Passed to
+	 * `benchmark_stats_compare`.
+	 * @default 0.1
 	 */
 	min_percent_difference?: number;
 	/**
-	 * Coefficient of variation (`std_dev / mean`) at or above which a
-	 * comparison is flagged with `noise_warning: true`. Doesn't affect
-	 * bucketing — the task still routes to regressions / improvements /
-	 * unchanged as the Welch math dictates — but tells the formatter (and
-	 * any custom consumer) that the underlying measurement is noisy enough
-	 * that a "significant" call should be read with skepticism. The default
-	 * is calibrated for system-noise/thermal/background-load contamination,
-	 * not microbenchmark floor effects; lower it (e.g. 0.15) for
-	 * sub-microsecond functions where any cv signal matters, raise it for
-	 * inherently noisy workloads where 0.3 fires on every run.
-	 * Default: 0.30
+	 * Sets `noise_warning` on a task when the coefficient of variation
+	 * (`std_dev_ns / mean_ns`) of either side is at least this. The default is meant to catch
+	 * interference from the system, like background load. Lower it, to 0.15 for example, for
+	 * functions that take less than a microsecond, and raise it for workloads that always
+	 * vary more.
+	 * @default 0.3
 	 */
 	noise_warning_cv_threshold?: number;
 	/**
-	 * Outlier ratio (fraction of iterations rejected by MAD outlier removal)
-	 * at or above which the comparison is flagged with `noise_warning: true`,
-	 * OR-gated with the cv check. Catches the case where the post-cleaning
-	 * cv looks tight because outlier removal already deflated the spread —
-	 * a third of the iterations being tail events is itself a noise signal,
-	 * even if the surviving samples cluster cleanly. Set higher (e.g. 0.2)
-	 * for benchmarks where outliers are expected (allocator-bound, async
-	 * I/O), lower (e.g. 0.05) for tight CPU loops.
-	 * Default: 0.10
+	 * Sets `noise_warning` on a task when the fraction of timings removed as outliers on
+	 * either side is at least this. Raise it for benchmarks where outliers are expected,
+	 * such as ones that allocate heavily or do async I/O.
+	 * @default 0.1
 	 */
 	noise_warning_outlier_ratio_threshold?: number;
 }
 
 /**
- * Result of comparing current results against a baseline.
+ * What `benchmark_baseline_compare` found. Each task it could compare is in exactly one of
+ * `regressions`, `improvements`, `unchanged`, and `methodology_changed`.
  */
 export interface BenchmarkBaselineComparisonResult {
-	/** Whether a baseline was found */
+	/**
+	 * False when the baseline passed was null. The other `baseline_*` fields are then null
+	 * or false, and every task is in `new_tasks`.
+	 */
 	baseline_found: boolean;
-	/** Timestamp of the baseline */
 	baseline_timestamp: string | null;
-	/** Git commit of the baseline */
+	/** Null when there is no baseline, or when it records no commit. */
 	baseline_commit: string | null;
-	/** Age of the baseline in days */
+	/** Fractional, not rounded to whole days. */
 	baseline_age_days: number | null;
-	/** Whether the baseline is considered stale based on staleness_warning_days option */
+	/** Whether the baseline is older than `staleness_warning_days`, false when that isn't set. */
 	baseline_stale: boolean;
-	/** JS runtime version recorded in the baseline (null if no baseline). */
 	baseline_runtime_version: string | null;
-	/** JS runtime version of the process that produced the current results. */
+	/** The `runtime_version` passed in the options. */
 	current_runtime_version: string;
 	/**
-	 * True if the baseline's runtime version differs from the current one.
-	 * Informational only — surfaced in the comparison header so readers can
-	 * apply the caveat across all task comparisons; does not affect per-task
-	 * classification (runtime bumps affect every task uniformly).
+	 * Whether the baseline was made on another runtime version. Tasks are compared the same
+	 * either way, so a difference may come from the runtime and not the code.
 	 */
 	runtime_version_changed: boolean;
-	/**
-	 * The `metadata` bag persisted in the baseline file, or `null` if the
-	 * baseline didn't have one (or no baseline was found). Returned verbatim —
-	 * fuz_util doesn't validate the shape or diff it against any "current run"
-	 * metadata. A consumer that needs a diff walks the two records itself.
-	 */
+	/** The baseline's `metadata`, null when it has none. */
 	baseline_metadata: Record<string, unknown> | null;
 	/**
-	 * Individual task comparisons for tasks where Welch's math is meaningful —
-	 * i.e., budget unchanged between baseline and current. Methodology-changed
-	 * tasks are NOT in here; they live in `methodology_changed`. Excluding them
-	 * here keeps aggregate reads of `c.comparison.faster` /
-	 * `c.comparison.speedup_ratio` / `c.comparison.recommendation` safe — those
-	 * fields are still computed for methodology-changed rows but answer a
-	 * counterfactual question (the math is correct over mismatched sample
-	 * sizes) and would mislead consumers iterating this array.
+	 * Every task in `regressions`, `improvements`, and `unchanged`, in the order of the
+	 * results passed. Tasks in `methodology_changed` aren't here, so totals taken over this
+	 * array don't mix in their misleading numbers.
 	 */
 	comparisons: Array<BenchmarkBaselineTaskComparison>;
-	/** Tasks that regressed (slower with statistical significance), sorted by effect size (largest first) */
+	/**
+	 * Tasks significantly slower than the baseline, at or above `regression_threshold`,
+	 * sorted by `percent_difference`, largest first.
+	 */
 	regressions: Array<BenchmarkBaselineTaskComparison>;
-	/** Tasks that improved (faster with statistical significance), sorted by effect size (largest first) */
+	/**
+	 * Tasks significantly faster than the baseline, sorted by `percent_difference`, largest
+	 * first.
+	 */
 	improvements: Array<BenchmarkBaselineTaskComparison>;
-	/** Tasks with no significant change */
+	/**
+	 * Tasks with no significant difference, or with a slowdown below `regression_threshold`.
+	 * With a single sample on either side no difference is significant, however large.
+	 */
 	unchanged: Array<BenchmarkBaselineTaskComparison>;
 	/**
-	 * Tasks whose effective budget differs between baseline and current.
-	 * Excluded from regressions/improvements/unchanged because the Welch
-	 * comparison is contaminated by sample-size or warmup differences — the
-	 * math is correct but answers a different question than the reader thinks.
-	 * Re-save the baseline after intentional methodology changes to surface
-	 * any genuine drift that was masked.
+	 * Tasks whose `budget` differs from the baseline's, sorted by name. Save the baseline
+	 * again under the new budget to compare them.
 	 */
 	methodology_changed: Array<BenchmarkBaselineTaskComparison>;
-	/** Tasks in current run but not in baseline */
+	/**
+	 * Tasks the baseline has no entry for. That includes a task that had no valid samples
+	 * when the baseline was made.
+	 */
 	new_tasks: Array<string>;
 	/** Tasks in baseline but not in current run, or that collected no valid samples in it */
 	removed_tasks: Array<string>;
 }
 
-/**
- * Comparison result for a single task.
- */
 export interface BenchmarkBaselineTaskComparison {
 	name: string;
 	baseline: BenchmarkBaselineEntry;
 	current: BenchmarkBaselineEntry;
 	/**
-	 * Welch comparison of baseline vs. current means.
+	 * The means compared, with the baseline as `a` and the current run as `b`, so a `faster`
+	 * of `'a'` means the task got slower.
 	 *
-	 * When the row is in `methodology_changed`, **every field** of this object
-	 * is contaminated by sample-size or warmup differences — not just
-	 * `recommendation`. The Welch math runs end-to-end and populates `faster`,
-	 * `speedup_ratio`, `significant`, `p_value`, `percent_difference`,
-	 * `effect_size`, `effect_magnitude`, `ci_overlap`, and `recommendation`,
-	 * but it's comparing distributions produced under different methodologies.
-	 * Treat the result as diagnostic ("how dramatic is the contamination?"),
-	 * not authoritative.
-	 *
-	 * The built-in formatters (`benchmark_baseline_format`,
-	 * `benchmark_baseline_format_json`) never render `comparison.*` for
-	 * methodology-changed rows for this reason — they show only the budget
-	 * diff. Custom consumers reading this field directly should check
-	 * `methodology_changed` first.
+	 * When `methodology_changed` is true, don't rely on any field here: the two sides ran
+	 * under different budgets, and a difference may come from that.
 	 */
 	comparison: BenchmarkComparison;
 	/**
-	 * True if the effective time budget differs between baseline and current.
-	 * When set, the task is routed to `methodology_changed` instead of
-	 * regressions/improvements/unchanged, and the `comparison` field's contents
-	 * become unreliable per the doc above.
+	 * Whether the two sides' budgets differ, which puts the task in the result's
+	 * `methodology_changed` list and no other.
 	 */
 	methodology_changed: boolean;
 	/**
-	 * True when measurement noise is high enough to undermine the
-	 * significance call on this row. OR-gated across two signals:
-	 *   - `max(baseline.cv, current.cv) >= noise_warning_cv_threshold`
-	 *     where cv = `std_dev_ns / mean_ns` (post-outlier-removal).
-	 *   - `max(baseline.outlier_ratio, current.outlier_ratio)
-	 *     >= noise_warning_outlier_ratio_threshold`, since outlier removal
-	 *     deflates cv — a high outlier ratio is itself a noise signal even
-	 *     when the cleaned cv looks tight.
-	 * Independent of `methodology_changed`. The Welch math still ran; this
-	 * flag tells the reader to take `comparison.significant` with skepticism
-	 * on this row. Cv is recomputed at comparison time from persisted
-	 * `mean_ns`/`std_dev_ns`; `outlier_ratio` is persisted directly.
+	 * Whether the timings were noisy enough to doubt `comparison.significant`: `max_cv` has
+	 * reached `noise_warning_cv_threshold`, or `max_outlier_ratio` has reached
+	 * `noise_warning_outlier_ratio_threshold`. It doesn't affect which list the task is in.
+	 *
+	 * Outliers are checked separately because `max_cv` is taken after they are removed, so it
+	 * can look low on a noisy run.
 	 */
 	noise_warning: boolean;
-	/**
-	 * The larger of the two coefficients of variation across baseline and
-	 * current, exposed so consumers can render the actual noise level.
-	 * Recomputed at comparison time from persisted `mean_ns` and
-	 * `std_dev_ns` — not a persisted field.
-	 */
+	/** The larger of the two sides' coefficients of variation, `std_dev_ns / mean_ns`. */
 	max_cv: number;
-	/**
-	 * The larger of the two outlier ratios across baseline and current.
-	 * Read directly from the persisted entries. Exposed so consumers can
-	 * render the actual outlier rate alongside `noise_warning`.
-	 */
+	/** The larger of the two sides' `outlier_ratio`. */
 	max_outlier_ratio: number;
 }
 
-/**
- * Convert benchmark results to baseline entries.
- */
 const results_to_entries = (results: Array<BenchmarkResult>): Array<BenchmarkBaselineEntry> => {
 	return results.map((r) => ({
 		name: r.name,
@@ -319,12 +248,6 @@ const results_to_entries = (results: Array<BenchmarkResult>): Array<BenchmarkBas
 	}));
 };
 
-/**
- * Per-field diff entry produced by `benchmark_budget_diff`. The `async_resolved`
- * entry carries booleans; every other entry carries numbers. Consumers reading
- * `baseline`/`current` should narrow on `field` before using the value
- * arithmetically.
- */
 export type BenchmarkBudgetDiffEntry =
 	| {
 			field: 'duration_ms' | 'warmup_iterations' | 'min_iterations' | 'max_iterations';
@@ -333,11 +256,7 @@ export type BenchmarkBudgetDiffEntry =
 	  }
 	| { field: 'async_resolved'; baseline: boolean; current: boolean };
 
-/**
- * Compute the per-field diff between two effective budgets. Returns an empty
- * array if budgets are identical — the formatters use the length as a quick
- * "methodology changed?" check without re-deriving the boolean.
- */
+/** The fields that differ between two budgets, with both values. Empty when they are the same. */
 export const benchmark_budget_diff = (
 	baseline: BenchmarkBaselineEntry['budget'],
 	current: BenchmarkBaselineEntry['budget']
@@ -384,13 +303,9 @@ export const benchmark_budget_diff = (
 /**
  * Builds a baseline from benchmark results, stamped with the current time.
  *
- * Each entry's effective time-budget (`duration_ms`, `warmup_iterations`,
- * `min_iterations`, `max_iterations`) is recorded alongside the stats so a
- * later `benchmark_baseline_compare` can detect methodology drift — a budget
- * mismatch between baseline and current routes the task to the
- * `methodology_changed` bucket instead of producing false regressions /
- * improvements. Suite-level config (`timer`, `cooldown_ms`) is *not*
- * recorded; keep it stable across runs in the same baseline lineage.
+ * The suite's `timer`, `cooldown_ms`, and `on_iteration` aren't recorded, so
+ * `benchmark_baseline_compare` can't detect a change to them. Keep them the same across
+ * runs that will be compared.
  *
  * A task with no valid samples (`sample_size` 0) is left out, since its NaN
  * stats can't survive JSON, so a later comparison reports it as new.
@@ -420,6 +335,8 @@ export const benchmark_baseline_create = (
 
 /**
  * Serializes a baseline as the text to store, which `benchmark_baseline_parse` reads back.
+ * A baseline from tasks run with an infinite budget, such as `duration_ms: Infinity`,
+ * doesn't read back: JSON has no infinity, so the parse refuses the text as `invalid`.
  */
 export const benchmark_baseline_serialize = (baseline: BenchmarkBaseline): string =>
 	JSON.stringify(baseline, null, '\t');
@@ -428,8 +345,6 @@ export const benchmark_baseline_serialize = (baseline: BenchmarkBaseline): strin
  * Parses stored baseline text. A caller with no usable baseline usually says
  * why and compares against null, as with no file at all; replacing the file is
  * up to the caller.
- *
- * @returns the baseline, or why the text holds no usable one
  */
 export const benchmark_baseline_parse = (
 	text: string
@@ -457,29 +372,21 @@ export const benchmark_baseline_parse = (
 };
 
 /**
- * Compare benchmark results against a baseline.
+ * Compares benchmark results with a baseline, matching tasks by name, so a renamed task is
+ * reported as one removed and one new. A task counts as a regression or an improvement only
+ * when `benchmark_stats_compare` finds the difference significant.
  *
- * @param results - current benchmark results
  * @param baseline - the baseline to compare against, null when there is none
- * @param options - the current runtime version, and thresholds for regressions and staleness
- * @returns comparison result with regressions, improvements, and unchanged tasks
  *
  * @example
  * ```ts
- * const bench = new Benchmark();
- * bench.add('test', () => fn());
- * await bench.run();
- *
  * const comparison = benchmark_baseline_compare(bench.results(), baseline, {
  *   runtime_version: process.version,
- *   regression_threshold: 1.05, // Only flag regressions 5% or more slower
- *   staleness_warning_days: 7,  // Warn if baseline is older than 7 days
+ *   regression_threshold: 1.2, // only flag regressions 20% or more slower
+ *   staleness_warning_days: 7,
  * });
  * if (comparison.regressions.length > 0) {
- *   console.log('Performance regressions detected!');
- *   for (const r of comparison.regressions) {
- *     console.log(`  ${r.name}: ${r.comparison.speedup_ratio.toFixed(2)}x slower`);
- *   }
+ *   console.log(benchmark_baseline_format(comparison));
  *   process.exit(1);
  * }
  * ```
@@ -494,10 +401,8 @@ export const benchmark_baseline_compare = (
 	// Calibrated for general system-noise contamination (thermal throttling,
 	// background load). See `noise_warning_cv_threshold` doc for tuning notes.
 	const noise_warning_cv_threshold = options.noise_warning_cv_threshold ?? 0.3;
-	// 0.1 because well-behaved benchmarks with MAD outlier removal typically
-	// sit well under 5% — 10% is a meaningful jump. The cleaner internally
-	// re-cleans at 0.3 (`DEFAULT_OUTLIER_RATIO_HIGH`), so we fire well below
-	// that threshold.
+	// 0.1 fires well below the ratio of 0.3 at which `stats_outliers_mad` decides it
+	// removed too much and loosens its threshold (`DEFAULT_OUTLIER_RATIO_HIGH`).
 	const noise_warning_outlier_ratio_threshold =
 		options.noise_warning_outlier_ratio_threshold ?? 0.1;
 
@@ -619,9 +524,9 @@ export const benchmark_baseline_compare = (
 		};
 
 		// Methodology-changed tasks are routed to their own bucket and excluded
-		// from `comparisons` — the Welch math is contaminated by sample-size or
-		// warmup differences, and we don't want aggregate consumers of
-		// `comparisons` accidentally folding in misleading numbers.
+		// from `comparisons` — a difference may come from the budget (less warmup,
+		// for example) and not from the code, and we don't want aggregate consumers
+		// of `comparisons` accidentally folding in misleading numbers.
 		if (is_methodology_changed) {
 			methodology_changed.push(task_comparison);
 			continue;
@@ -635,7 +540,7 @@ export const benchmark_baseline_compare = (
 		if (comparison.significant) {
 			if (comparison.faster === 'a') {
 				// Baseline was faster = potential regression
-				// Only count as regression if it exceeds the threshold
+				// Only count as regression if it reaches the threshold
 				if (comparison.speedup_ratio >= regression_threshold) {
 					regressions.push(task_comparison);
 				} else {
@@ -667,9 +572,9 @@ export const benchmark_baseline_compare = (
 
 	regressions.sort(sort_by_percent_difference);
 	improvements.sort(sort_by_percent_difference);
-	// Methodology-changed rows have a contaminated `comparison`, so sorting by
+	// Methodology-changed rows have an unreliable `comparison`, so sorting by
 	// effect would be misleading. Sort by name for stable, diffable output —
-	// use raw byte comparison rather than `localeCompare` so order is
+	// use code unit comparison rather than `localeCompare` so order is
 	// locale-independent across developer machines and CI.
 	methodology_changed.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
@@ -694,9 +599,8 @@ export const benchmark_baseline_compare = (
 };
 
 /**
- * Format a baseline comparison result as a human-readable string.
- *
- * @param result - comparison result from `benchmark_baseline_compare`
+ * Formats a baseline comparison as human-readable text. Unchanged tasks are listed by name
+ * alone, so a `noise_warning` on one doesn't show.
  */
 export const benchmark_baseline_format = (result: BenchmarkBaselineComparisonResult): string => {
 	if (!result.baseline_found) {
@@ -820,9 +724,13 @@ export const benchmark_baseline_format = (result: BenchmarkBaselineComparisonRes
 };
 
 /**
- * Format a baseline comparison result as JSON for programmatic consumption.
+ * Formats a baseline comparison as JSON. `regressions` and `improvements` hold objects with
+ * their figures, `unchanged` holds names alone, and `methodology_changed` holds each name with
+ * a `budget_diff`. An infinite `effect_size`, from two sides that didn't vary at all, becomes
+ * null.
  *
- * @param result - comparison result from `benchmark_baseline_compare`
+ * @param options.pretty - whether to indent, with tabs. Defaults to false, where
+ *   `benchmark_format_json` defaults to true.
  */
 export const benchmark_baseline_format_json = (
 	result: BenchmarkBaselineComparisonResult,

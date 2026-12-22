@@ -88,20 +88,13 @@ console.log(bench.table());
 ```
 
 ```
-┌────────────┬────────────┬────────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┐
-│ Task Name  │  ops/sec   │ median(μs) │ p75 (μs) │ p90 (μs) │ p95 (μs) │ p99 (μs) │ min (μs) │ max (μs) │ vs Best  │
-├────────────┼────────────┼────────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┤
-│ Array.map  │ 1,237,144  │    0.78    │   0.80   │   0.82   │   0.83   │   0.86   │   0.73   │   0.94   │ baseline │
-│ for loop   │   261,619  │    3.89    │   3.91   │   3.94   │   3.96   │   4.02   │   3.83   │   4.11   │   4.73x  │
-└────────────┴────────────┴────────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┘
+┌───────────┬──────────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┐
+│ Task Name │ ops/sec      │ p50 (μs) │ p75 (μs) │ p90 (μs) │ p95 (μs) │ p99 (μs) │ min (μs) │ max (μs) │ vs Best  │
+├───────────┼──────────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┤
+│ Array.map │ 1,265,822.78 │     0.78 │     0.80 │     0.82 │     0.83 │     0.86 │     0.73 │     0.94 │ baseline │
+│ for loop  │   256,410.26 │     3.89 │     3.91 │     3.94 │     3.96 │     4.02 │     3.83 │     4.11 │    4.94x │
+└───────────┴──────────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┘
 ```
-
-**Performance tier animals:**
-
-- 🐆 Cheetah: >1M ops/sec (extremely fast)
-- 🐇 Rabbit: >100K ops/sec (fast)
-- 🐢 Turtle: >10K ops/sec (moderate)
-- 🐌 Snail: <10K ops/sec (slow)
 
 #### Grouped Table
 
@@ -115,18 +108,18 @@ console.log(bench.table({groups}));
 
 ```
 📦 ARRAY OPERATIONS
-┌────────────┬────────────┬────────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┐
-│ Task Name  │  ops/sec   │ median(μs) │ p75 (μs) │ p90 (μs) │ p95 (μs) │ p99 (μs) │ min (μs) │ max (μs) │ vs Best  │
-├────────────┼────────────┼────────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┤
-│ Array.map  │ 1,237,144  │    0.78    │   0.80   │   0.82   │   0.83   │   0.86   │   0.73   │   0.94   │ baseline │
-└────────────┴────────────┴────────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┘
+┌───────────┬──────────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┐
+│ Task Name │ ops/sec      │ p50 (ns) │ p75 (ns) │ p90 (ns) │ p95 (ns) │ p99 (ns) │ min (ns) │ max (ns) │ vs Best  │
+├───────────┼──────────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┤
+│ Array.map │ 1,265,822.78 │   780.00 │   800.00 │   820.00 │   830.00 │   860.00 │   730.00 │   940.00 │ baseline │
+└───────────┴──────────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┘
 
 📦 LOOPS
-┌────────────┬────────────┬────────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┐
-│ Task Name  │  ops/sec   │ median(μs) │ p75 (μs) │ p90 (μs) │ p95 (μs) │ p99 (μs) │ min (μs) │ max (μs) │ vs Best  │
-├────────────┼────────────┼────────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┤
-│ for loop   │   261,619  │    3.89    │   3.91   │   3.94   │   3.96   │   4.02   │   3.83   │   4.11   │   4.73x  │
-└────────────┴────────────┴────────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┘
+┌───────────┬────────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┬──────────┐
+│ Task Name │ ops/sec    │ p50 (μs) │ p75 (μs) │ p90 (μs) │ p95 (μs) │ p99 (μs) │ min (μs) │ max (μs) │ vs Best  │
+├───────────┼────────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┼──────────┤
+│ for loop  │ 256,410.26 │     3.89 │     3.91 │     3.94 │     3.96 │     4.02 │     3.83 │     4.11 │ baseline │
+└───────────┴────────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┴──────────┘
 ```
 
 #### Markdown Export
@@ -172,7 +165,7 @@ interface BenchmarkConfig {
 	/** Cooldown between tasks (default: 100ms) */
 	cooldown_ms?: number;
 
-	/** Minimum iterations (default: 30 — sized for stable Welch DOF) */
+	/** Minimum iterations (default: 30) */
 	min_iterations?: number;
 
 	/** Maximum iterations (default: 100000) */
@@ -230,11 +223,11 @@ const bench = new Benchmark({
 	min_iterations: 30, // the default — shown explicitly for clarity
 });
 
-// Fast task uses the suite budget — fills `duration_ms` long before the
-// 30-sample floor would matter.
+// Fast task uses the suite budget — passes the 30-sample floor long before
+// `duration_ms`.
 bench.add('parse/fast', () => parse_fast(corpus));
 
-// Slow task (~14s/op) would normally end at the 30-sample floor too,
+// Slow task (~14s/op) would normally end at the 30-sample floor,
 // but if you want tighter percentiles for this one, raise it further.
 bench.add({
 	name: 'parse/slow',
@@ -255,34 +248,31 @@ suite-level so cross-task comparisons remain meaningful.
 
 **Fairness caveats** worth knowing before you reach for these:
 
-1. **Prefer raising `min_iterations` over `duration_ms`.** Per-iteration noise
-   (GC, scheduler, thermal) is a time-rate process: a task running 60s has ~12×
-   more chances to land in a tail bucket than one running 5s. Raising the
-   sample floor fixes the statistical-power problem without inflating exposure
-   to rare events. Reach for `duration_ms` only when raising `min_iterations`
-   alone can't get you enough samples in a reasonable window.
+1. **To give a slow task more samples, raise `min_iterations`.** It sets a
+   floor on iterations, where `duration_ms` only sets a time.
 2. **`min_iterations` always wins over `duration_ms`.** The suite-wide
    `duration_ms` is a *target*, not a cap. A slow task with
-   `min_iterations: 30` on a 14s/op function will run for ~7 minutes no matter
-   what `duration_ms` says — the loop keeps going until both the iteration
-   floor and the time target are met. Plan wall-clock accordingly.
+   `min_iterations: 30` on a 14s/op function will run for at least 9 minutes,
+   warmup included, however low `duration_ms` is: the loop keeps going until both the iteration floor and the time target are met. Plan wall-clock
+   accordingly.
 3. **Cross-task percentile comparison stays unreliable** when sample sizes
    differ by orders of magnitude across tasks in the same table. The overrides
    fix per-task percentile validity; they don't make `p99` cells comparable
    across rows with n=30 and n=50000. The `vs Best` column (mean-based) is
-   safe to read across rows; the percentile columns are not.
+   safe to read across rows when `warmup_iterations` is comparable; the
+   percentile columns are not.
 4. **Baseline comparison detects methodology drift.** Per-task budget fields
    are persisted into the baseline. If you bump `min_iterations` on a task
    between baseline-save and the next run, `benchmark_baseline_compare` routes
    that task into a `methodology_changed` bucket instead of
-   regressions/improvements — the Welch math is sensitive to `sample_size`, so
-   a budget change produces a "regression" that's really a sample-size artifact.
-   Re-save the baseline after intentional budget changes to clear the bucket
-   and surface any genuine drift that was masked. Suite-level config (`timer`,
-   `cooldown_ms`) is *not* persisted; keep it stable across runs in the same
-   baseline lineage. Runtime version *is* recorded and surfaced as an
-   informational header line on mismatch, since a V8 bump affects every task
-   uniformly.
+   regressions/improvements, since a difference may come from the budget and
+   not from the code. Re-save the baseline after intentional budget changes, so
+   later runs can be compared again. Drift that came with the change is saved
+   into the new baseline and won't show. Suite-level
+   config (`timer`, `cooldown_ms`, `on_iteration`) is *not* persisted; keep it
+   stable across runs in the same baseline lineage. Runtime version *is*
+   recorded, and a mismatch adds a header line. Tasks are compared the same
+   either way, so a difference may come from the runtime.
 
    Detection covers five fields: `duration_ms`, `warmup_iterations`,
    `min_iterations`, `max_iterations`, and `async_resolved`. The last one is
@@ -325,7 +315,7 @@ suite-level so cross-task comparisons remain meaningful.
      - `max(baseline.cv, current.cv) >= noise_warning_cv_threshold`
        (default 0.3) — high cv on the post-outlier-removal distribution.
      - `max(baseline.outlier_ratio, current.outlier_ratio) >= noise_warning_outlier_ratio_threshold`
-       (default 0.1) — a third of the iterations being tail events is
+       (default 0.1) — a tenth of the iterations being tail events is
        itself a noise signal, even when the surviving samples cluster
        cleanly. The outlier gate exists because outlier removal deflates
        cv: a benchmark with a wide raw distribution but a few extreme
@@ -338,8 +328,7 @@ suite-level so cross-task comparisons remain meaningful.
    `significant: true` with skepticism." The cv threshold is calibrated
    for general system noise (thermal throttling, background load); lower
    to ~0.15 for sub-microsecond benchmarks, raise for inherently noisy
-   workloads. The outlier threshold is calibrated against well-behaved
-   benchmarks (typical outlier ratio < 5%); raise to 0.2 for
+   workloads. Raise the outlier threshold, to 0.2 for example, for
    allocator-bound or I/O-bound workloads where outliers are expected.
 
 6. **Statistical conventions.** `std_dev_ns` is the *sample* standard
@@ -366,29 +355,15 @@ suite-level so cross-task comparisons remain meaningful.
    is absent from the file (not `{}`), and `baseline_metadata` is
    `null` on the comparison result.
 
-   TODO\_ for consumers: a sibling benchmark suite maintains a parallel
-   `Baseline` interface (with `corpus`, `versions`, `binary_sizes`
-   fields) and a static ±5% `compareBaseline` check. The metadata field
-   exists specifically to support that migration —
-   `benchmark_baseline_compare`'s Welch test + noise-warning gates are
-   strictly better than the ratio threshold, and metadata round-trips
-   the run-level context they need. Migration ordering: (a) replace
-   their `saveBaseline`/`compareBaseline` with the fuz_util functions,
-   passing their `Baseline` shape as `metadata`; (b) keep their
-   `corpusMatch` warning by walking `baseline_metadata.corpus`
-   themselves; (c) drop the static-threshold comparison in favor of the
-   built-in regression bucketing. Re-save the baseline at migration time
-   — old custom-schema baselines won't load through fuz_util.
-
 ### Async Hint
 
-For sync-heavy benchmarks, skip promise detection overhead:
+Set `async` to skip the detection in warmup:
 
 ```ts
 bench.add({
 	name: 'definitely sync',
 	fn: () => compute(data),
-	async: false, // Skip promise checking each iteration
+	async: false, // Never awaited
 });
 
 bench.add({
@@ -563,7 +538,7 @@ cost is an invalid measurement, not a fast run.)
 median: 100μs, p99: 500μs
 ```
 
-Most operations are fast (100μs), but 1% take up to 5x longer (500μs).
+Most operations are fast (100μs), but 1% take 5x as long or longer (500μs).
 This could indicate GC pauses or cache misses.
 
 ### Min/Max
@@ -590,15 +565,13 @@ Compares each task to the fastest:
 
 Makes it easy to spot performance differences at a glance.
 
-### Coefficient of Variation (CV / Margin)
+### Coefficient of Variation (CV)
 
 Measures relative variability:
 
 - **Low (<5%)**: Very consistent performance
 - **Medium (5-15%)**: Normal variability
 - **High (>15%)**: Inconsistent, investigate outliers
-
-Expressed as ±percentage in the table.
 
 ### Outlier Detection
 
@@ -684,10 +657,12 @@ class Benchmark {
 	remove(name: string): this;
 	run(): Promise<Array<BenchmarkResult>>;
 	table(options?: BenchmarkFormatTableOptions): string;
-	markdown(): string;
+	markdown(options?: BenchmarkFormatTableOptions): string;
 	json(options?: BenchmarkFormatJsonOptions): string;
 	summary(): string;
 	results(): Array<BenchmarkResult>;
+	results_by_name(): Map<string, BenchmarkResult>;
+	get has_results(): boolean;
 	reset(): this;
 	clear(): this;
 }
@@ -705,7 +680,7 @@ interface BenchmarkTask {
 	teardown?: () => void | Promise<void>;
 	skip?: boolean; // Skip this task
 	only?: boolean; // Run only this task (and other `only` tasks)
-	async?: boolean; // Hint: skip promise detection if false
+	async?: boolean; // Whether to await each call; the first call decides by default
 	// Per-task overrides (shadow the suite config when set)
 	duration_ms?: number;
 	warmup_iterations?: number;
@@ -719,6 +694,7 @@ interface BenchmarkResult {
 	iterations: number;
 	total_time_ms: number;
 	timings_ns: Array<number>; // Raw timing data
+	budget: BenchmarkBudget; // The time budget the task ran with
 }
 ```
 
@@ -744,6 +720,7 @@ interface BenchmarkGroup {
 	name: string;
 	description?: string;
 	filter: (result: BenchmarkResult) => boolean;
+	baseline?: string; // Task the "vs" column compares against, by default the fastest
 }
 ```
 
@@ -774,7 +751,7 @@ class BenchmarkStats {
 function benchmark_stats_compare(
 	a: BenchmarkStats,
 	b: BenchmarkStats,
-	options?: {alpha?: number},
+	options?: {alpha?: number; min_percent_difference?: number},
 ): BenchmarkComparison;
 ```
 
@@ -792,7 +769,7 @@ const comparison = benchmark_stats_compare(result_a.stats, result_b.stats);
 
 console.log(comparison.faster); // 'a', 'b', or 'equal'
 console.log(comparison.speedup_ratio); // e.g., 1.5 means 1.5x faster
-console.log(comparison.significant); // true if p < 0.05
+console.log(comparison.significant); // true if p < 0.05 and the means differ by at least 10%
 console.log(comparison.p_value); // Welch's t-test p-value
 console.log(comparison.effect_size); // Cohen's d
 console.log(comparison.effect_magnitude); // 'negligible', 'small', 'medium', 'large'
@@ -811,6 +788,7 @@ interface BenchmarkComparison {
 	speedup_ratio: number;
 	significant: boolean;
 	p_value: number;
+	percent_difference: number;
 	effect_size: number;
 	effect_magnitude: 'negligible' | 'small' | 'medium' | 'large';
 	ci_overlap: boolean;
@@ -860,7 +838,7 @@ if (parsed && !parsed.ok) console.warn(`Ignoring baseline: ${parsed.message}`);
 
 const comparison = benchmark_baseline_compare(bench.results(), parsed?.ok ? parsed.baseline : null, {
 	runtime_version: process.version,
-	regression_threshold: 1.05, // Only flag regressions 5%+ slower
+	regression_threshold: 1.2, // Only flag regressions 20%+ slower
 	staleness_warning_days: 7, // Warn if baseline > 7 days old
 });
 
@@ -885,7 +863,7 @@ console.log(benchmark_baseline_format_json(comparison, {pretty: true}));
 - Staleness warnings for old baselines
 - Runtime version mismatch surfaced in the comparison header
 - Optional `metadata` passthrough for run-level context (corpus identity, versions, hardware notes — see Caveats §7)
-- Regressions sorted by effect size (most severe first); methodology_changed sorted by name
+- Regressions sorted by `percent_difference` (most severe first); methodology_changed sorted by name
 - JSON output format for CI integration
 
 **API:**
@@ -907,11 +885,16 @@ const parsed = benchmark_baseline_parse(text);
 // Compare with options (baseline null when there is none)
 const result = benchmark_baseline_compare(results, baseline, {
 	runtime_version: string,
-	regression_threshold?: number,     // minimum ratio to flag (default: 1.0)
+	regression_threshold?: number,     // minimum ratio to flag (default: 1.0); 1.1 or less has no effect unless `min_percent_difference` is lowered
 	staleness_warning_days?: number,   // warn if older than N days
+	min_percent_difference?: number,   // smallest difference that counts (default: 0.1)
+	noise_warning_cv_threshold?: number,            // default: 0.3 (see Caveats §5)
+	noise_warning_outlier_ratio_threshold?: number, // default: 0.1 (see Caveats §5)
 });
 // result.regressions (sorted by severity), result.improvements,
-// result.unchanged, result.new_tasks, result.removed_tasks,
+// result.unchanged, result.methodology_changed (the budget changed, so not compared),
+// result.new_tasks, result.removed_tasks, result.comparisons (every compared task),
+// result.runtime_version_changed,
 // result.baseline_age_days, result.baseline_stale,
 // result.baseline_metadata (verbatim from the baseline, null if absent)
 
@@ -967,7 +950,7 @@ on a non-Promise resolves to `x`.
 Each result includes raw `timings_ns` for custom analysis, which accumulates memory:
 
 - Each iteration's timing is stored (8 bytes per sample)
-- With `duration_ms: 5000` and fast functions, you may collect 100,000+ samples per task
+- Fast functions collect up to `max_iterations` samples per task, 100,000 by default
 - Multiple tasks multiply this usage
 
 **Mitigation strategies**:
@@ -978,15 +961,7 @@ const bench = new Benchmark({
 	max_iterations: 10000, // Cap samples
 });
 
-// 2. Use GC between tasks
-const bench = new Benchmark({
-	on_iteration: () => {
-		if (globalThis.gc) globalThis.gc();
-	},
-	cooldown_ms: 200, // Allow GC time between tasks
-});
-
-// 3. Clear results between runs if reusing a Benchmark instance
+// 2. Clear results between runs if reusing a Benchmark instance
 bench.reset(); // Clears results, keeps tasks
 ```
 
@@ -1057,7 +1032,8 @@ for (const r of results) {
 }
 ```
 
-Common causes: function throws errors, no valid samples collected, or all samples were outliers.
+Common cause: no iteration measured above zero, as with a coarse timer. A
+single sample also has no confidence interval or p-value.
 
 ## V8 Optimization Considerations
 
