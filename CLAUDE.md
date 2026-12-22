@@ -167,11 +167,13 @@ See `docs/benchmark.md` for full documentation.
   lexical `posix_*` functions (`normalize`, `join`, `resolve`, `dirname`,
   `basename`, `extname`, `relative`) that read paths as `node:path`'s `posix`
   does without importing it, so they load on any runtime and in the browser
-- `log.ts` - `Logger` class with hierarchical children; reads no `process`,
-  environment, or stream, so unconfigured output is plain at `debug` in dev
-  and `info` otherwise (`esm-env`'s `DEV`). A root sets the process-wide
-  defaults once with `configure_log_from_env` (`PUBLIC_LOG_LEVEL` and colors
-  by `log_colors_detect`), or `configure_log_level` and `configure_log_colors`;
+- `log.ts` - `Logger` class with hierarchical children; reads no stream, and no
+  environment but the `NODE_ENV` that `esm-env`'s `DEV` falls back to with no
+  `development` or `production` export condition. Unconfigured, the level is
+  `debug` when `DEV` is true and `info` otherwise, and colors are off. A root
+  sets the process-wide defaults once with `configure_log_from_env`
+  (`PUBLIC_LOG_LEVEL` and colors by `log_colors_detect`), or
+  `configure_log_level` and `configure_log_colors`;
   a logger's own or an ancestor's `level` or `colors` wins
 
 ### Statistics
@@ -231,10 +233,10 @@ See `docs/benchmark.md` for full documentation.
 
 ## Configuration
 
-**Logger level and colors:** `log.ts` reads no environment. A root calls
-`configure_log_from_env` once, which reads `PUBLIC_LOG_LEVEL` and the color
-variables from the record it's passed, so `PUBLIC_LOG_LEVEL` sets the level
-only of a process whose root makes that call:
+**Logger level and colors:** `log.ts` doesn't read `PUBLIC_LOG_LEVEL` from the
+environment on its own. A root calls `configure_log_from_env` once, which reads
+`PUBLIC_LOG_LEVEL` and the color variables from the record it's passed, so
+`PUBLIC_LOG_LEVEL` sets the level only of a process whose root makes that call:
 
 ```bash
 PUBLIC_LOG_LEVEL=debug node my_root.ts

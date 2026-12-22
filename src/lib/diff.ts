@@ -1,8 +1,8 @@
 /**
- * Line and intra-line character diffs via greedy Myers over interned
- * sequences, plus hunk grouping and unified-diff text formatting, and the
- * way back in from another differ: line diffs rebuilt from `@@` change
- * regions, and hunks parsed from unified-diff text.
+ * Line and intra-line character diffs via greedy Myers, plus hunk grouping
+ * and unified-diff text formatting, and the way back in from another differ:
+ * line diffs rebuilt from `@@` change regions, and hunks parsed from
+ * unified-diff text.
  *
  * @module
  */
@@ -17,9 +17,7 @@ import type { Result } from './result.ts';
  */
 export interface DiffLine {
 	type: 'same' | 'add' | 'remove';
-	/**
-	 * The line's content, without its newline terminator.
-	 */
+	/** The line's content, without its newline terminator. */
 	text: string;
 	a_line: number | null;
 	b_line: number | null;
@@ -32,14 +30,12 @@ export interface DiffLine {
 	no_newline?: boolean;
 }
 
-/**
- * Options for `diff_lines`.
- */
 export interface DiffOptions {
 	/**
-	 * Maximum edit cost (Myers `D`) before the remaining changed region
-	 * degrades to one whole replace block — bounds worst-case time and memory
-	 * on unrelated inputs. The result is always a valid diff.
+	 * Maximum edit cost (Myers `D`, the lines removed plus the lines added).
+	 * Past it, everything between the common leading and trailing lines becomes
+	 * one replace block, unchanged lines included. That bounds time and memory
+	 * on unrelated inputs, and the diff is still valid, only coarser.
 	 *
 	 * @default 2048
 	 */
@@ -49,44 +45,40 @@ export interface DiffOptions {
 const MAX_COST_DEFAULT = 2048;
 
 /**
- * A group of changed lines with surrounding context. Starts are 1-based; a
- * side with zero lines (pure insertion/deletion at `context_lines: 0`) starts
- * at the line *before* the hunk on that side, 0 at the very beginning —
- * unified-diff `@@` conventions.
+ * A group of changed lines with surrounding context, numbered as in a
+ * unified diff's `@@` header: starts are 1-based, and a side with no lines
+ * starts at the line *before* the hunk on that side, 0 at the very beginning.
  */
 export interface DiffHunk {
 	a_start: number;
 	a_count: number;
 	b_start: number;
 	b_count: number;
-	/**
-	 * The hunk's lines, shared (not copied) from the input diff.
-	 */
 	lines: Array<DiffLine>;
 }
 
 /**
  * Changed-character ranges from an intra-line diff of one paired
  * remove/add line. Ranges are `[start, end)` offsets into the respective
- * line's text, in order and non-adjacent.
+ * line's text, in order and non-adjacent. Offsets count UTF-16 code units, so
+ * a range can split a surrogate pair: `😀` to `😁` marks only the second half.
  */
 export interface DiffSegments {
 	a_ranges: Array<[number, number]>;
 	b_ranges: Array<[number, number]>;
 }
 
-/**
- * Options for `diff_segments`.
- */
 export interface DiffSegmentsOptions {
 	/**
-	 * See `DiffOptions.max_cost`.
+	 * `DiffOptions.max_cost`, counted in characters. The default is never
+	 * reached unless `max_length` is raised.
 	 *
 	 * @default 2048
 	 */
 	max_cost?: number;
 	/**
-	 * Lines longer than this return `null` (no emphasis) — perf guard.
+	 * When either line is longer than this, the result is `null` (no
+	 * emphasis). A perf guard.
 	 *
 	 * @default 1000
 	 */
@@ -110,7 +102,7 @@ export interface DiffSegmentsOptions {
 	join_gap?: number;
 }
 
-// run-length edit op over abstract sequences, the shared core's output
+/** A run of `count` lines or characters, all unchanged, added, or removed. */
 interface DiffEditOp {
 	type: 'same' | 'add' | 'remove';
 	count: number;
@@ -156,7 +148,7 @@ const normalize_ops = (ops: Array<DiffEditOp>): Array<DiffEditOp> => {
 
 /**
  * Greedy Myers over `a[a_off .. a_off + n)` and `b[b_off .. b_off + m)`,
- * returning single-step ops in order. Assumes `n > 0` and `m > 0`. When the
+ * returning ops in order, with adjacent adds or removes left unmerged. When the
  * edit cost exceeds `max_cost`, degrades to one remove+add replace block.
  */
 const myers_middle = (
@@ -352,9 +344,14 @@ export const diff_lines = (a: string, b: string, options: DiffOptions = {}): Arr
 /**
  * Groups a line diff into hunks — changed lines plus `context_lines` of
  * surrounding context, with overlapping or adjacent windows merged. Returns
- * `[]` when nothing changed.
+ * `[]` when nothing changed. The hunks hold the input's own `DiffLine`
+ * objects, not copies.
  *
- * @param context_lines - number of context lines around changes (default: 3)
+ * @param lines - a whole-file line diff, since the start of a side with no
+ *   lines is read from the lines before the hunk
+ * @param context_lines - unchanged lines to keep on each side of a change, a
+ *   whole number or `Infinity`. A negative or fractional number isn't checked
+ *   and can give wrong hunks.
  */
 export const diff_hunks = (lines: Array<DiffLine>, context_lines = 3): Array<DiffHunk> => {
 	const len = lines.length;
@@ -421,23 +418,16 @@ export const diff_hunks = (lines: Array<DiffLine>, context_lines = 3): Array<Dif
 };
 
 /**
- * One change region as a `@@` header numbers it,
- * `[a_start, a_count, b_start, b_count]` — the line-text-free form of a diff
- * that `git diff -U0` headers carry. Starts are 1-based; a side with a zero
- * count starts at the line *before* the region on that side, 0 at the very
- * beginning, as in `DiffHunk`. A count omitted from a header is 1.
+ * One change region without its text, numbered as a `git diff -U0` hunk header
+ * numbers it. Starts follow `DiffHunk`, for a side with a zero count too. A
+ * count omitted from a header is 1.
  */
 export type DiffEdit = [a_start: number, a_count: number, b_start: number, b_count: number];
 
-/**
- * The 0-based number of lines before a region on one side, from its
- * 1-based `@@` start.
- */
+/** The number of lines before a region on one side, from its `@@` start and count. */
 const edit_position = (start: number, count: number): number => (count > 0 ? start - 1 : start);
 
-/**
- * Checks one edit's numbers, returning why they're unusable or `null`.
- */
+/** Checks one edit's numbers, returning why they're unusable or `null`. */
 const check_edit_numbers = (edit: DiffEdit): string | null => {
 	if (edit.length !== 4) return 'expected four numbers';
 	for (const n of edit) {
@@ -450,49 +440,37 @@ const check_edit_numbers = (edit: DiffEdit): string | null => {
 	return null;
 };
 
-/**
- * A failed `diff_lines_from_edits` result naming the edit, its label built
- * only on failure.
- */
+/** A failed `diff_lines_from_edits` result, its message naming the edit. */
 const edit_fail = (i: number, edit: DiffEdit, reason: string): { ok: false; message: string } => ({
 	ok: false,
 	message: `edits[${i}] [${edit.join(', ')}]: ${reason}`
 });
 
 /**
- * Rebuilds a whole-file line diff from two texts and their change regions —
- * the `Array<DiffLine>` that `diff_lines(a, b)` returns when its diff chose
- * these regions. Lets a caller render another differ's choices, like git's
- * histogram diff from `git diff -U0` headers, without the line text crossing
- * a wire.
+ * Rebuilds a whole-file line diff from two texts and their change regions: the
+ * list `diff_lines(a, b)` returns when its diff chose these regions. Lets a
+ * caller render another differ's choices, like git's histogram diff from
+ * `git diff -U0` headers, without the line text crossing a wire.
  *
- * Lines split as in `diff_lines`, so a terminated and an unterminated final
- * line never match: git reports a newline-only change as a region holding
- * the final line, and that region's lines carry `no_newline`. Each region
- * emits its removes before its adds; the lines between regions are `same`.
- * Edits that touch (no unchanged line between them on either side) merge
- * into one region, as `diff_lines` normalizes a run of changes. An empty
- * `edits` asserts the texts are equal.
+ * Fails when the edits don't fit the texts, as with stale edits or the wrong
+ * blob: every line outside the edits must be the same on both sides, its
+ * newline included. An empty `edits` succeeds only on equal texts.
  *
- * Inconsistent input is an expected failure, not a bug — stale edits or the
- * wrong blob — so it returns a failed `Result` naming the edit or line:
- * numbers that aren't non-negative integers, an edit that changes no lines,
- * edits out of order or overlapping, a region past either text's end,
- * unchanged runs of different lengths on the two sides, or an unchanged
- * line whose text (or final newline) differs between the sides.
+ * The edits must come from an exact-text diff of these same texts. With git
+ * that takes `--no-textconv --no-ext-diff`, no option that ignores whitespace
+ * or lines (`-w`, `--ignore-blank-lines`, `-I`), and blobs or commits rather
+ * than a worktree file, which git may convert first (`core.autocrlf`, filters).
  *
- * The edits must come from an exact-text diff of these same texts: with git,
- * `--no-textconv --no-ext-diff`, no color or `--word-diff`, no option that
- * ignores whitespace or lines (`-w`, `-b`, `--ignore-space-at-eol`,
- * `--ignore-cr-at-eol`, `--ignore-blank-lines`, `-I`), and blobs or commits
- * rather than a worktree file that clean/smudge filters or `core.autocrlf`
- * change. Under an ignoring option git calls lines unchanged whose text
- * differs, which a `same` `DiffLine` can't hold, so such edits are refused.
+ * A region that takes in unchanged lines is accepted, and shows them as removed
+ * and added. git makes such regions under `-W`, `-B`, and the
+ * `diff.interHunkContext` config, which `--inter-hunk-context=0` overrides.
+ *
+ * Edits with no unchanged line between them merge into one region, removes
+ * before adds.
  *
  * @param a - the original content
  * @param b - the updated content
- * @param edits - the change regions in order, as `diff_edits_from_lines` returns them
- * @returns the line diff, or why the edits don't fit the texts
+ * @param edits - the change regions, in file order
  */
 export const diff_lines_from_edits = (
 	a: string,
@@ -606,14 +584,12 @@ export const diff_lines_from_edits = (
 };
 
 /**
- * Collects a whole-file line diff's change regions — the inverse of
- * `diff_lines_from_edits`, so `diff_lines_from_edits(a, b,
- * diff_edits_from_lines(diff_lines(a, b)))` returns `diff_lines(a, b)`. Each
- * maximal run of non-`same` lines is one edit. A zero-count side anchors to
- * the line before the run, so the lines must start at the top of the file
- * (as `diff_lines` returns them, not a hunk's slice).
+ * Collects a line diff's change regions, one edit for each maximal run of
+ * changed lines. `diff_lines_from_edits` rebuilds `lines` from the edits and
+ * the two texts.
  *
- * @param lines - a whole-file line diff
+ * @param lines - a whole-file line diff, as `diff_lines` returns it. A hunk's
+ *   slice can give the wrong start to a side with a zero count.
  */
 export const diff_edits_from_lines = (lines: Array<DiffLine>): Array<DiffEdit> => {
 	const edits: Array<DiffEdit> = [];
@@ -658,9 +634,7 @@ export const diff_edits_from_lines = (lines: Array<DiffLine>): Array<DiffEdit> =
 	return edits;
 };
 
-/**
- * Why `diff_hunks_parse` couldn't read a patch.
- */
+/** Why `diff_hunks_parse` couldn't read a patch. */
 export interface DiffHunksParseError {
 	/**
 	 * `'binary'` when git printed the file as binary (`Binary files … differ`
@@ -673,7 +647,8 @@ export interface DiffHunksParseError {
 }
 
 /**
- * The extended header lines git prints before a file's first hunk.
+ * What each header line before a file's first hunk starts with, in git's
+ * two-way diffs.
  */
 const PATCH_HEADER_PREFIXES = [
 	'diff ',
@@ -699,8 +674,8 @@ const PATCH_HEADER_PREFIXES = [
 const EMPTY_NO_NEWLINE = 'a no-newline marker on an empty line, which git never prints';
 
 /**
- * Parses a run of decimal digits (no sign, spaces, or exponent), or returns
- * `null`.
+ * Parses a run of at most 15 decimal digits (no sign, spaces, or exponent), so
+ * the result is a safe integer, or returns `null`.
  */
 const parse_uint = (text: string): number | null => {
 	if (text === '' || text.length > 15) return null;
@@ -711,9 +686,7 @@ const parse_uint = (text: string): number | null => {
 	return Number(text);
 };
 
-/**
- * Parses a `start[,count]` header range; an omitted count is 1.
- */
+/** Parses a `start[,count]` header range; an omitted count is 1. */
 const parse_hunk_range = (text: string): [number, number] | null => {
 	const comma = text.indexOf(',');
 	const start = parse_uint(comma === -1 ? text : text.slice(0, comma));
@@ -722,9 +695,7 @@ const parse_hunk_range = (text: string): [number, number] | null => {
 	return [start, count];
 };
 
-/**
- * Parses `@@ -a[,b] +c[,d] @@[ section]`, or returns `null`.
- */
+/** Parses `@@ -a[,b] +c[,d] @@[ section]`, or returns `null`. */
 const parse_hunk_header = (line: string): DiffEdit | null => {
 	if (!line.startsWith('@@ -')) return null;
 	const end = line.indexOf(' @@', 4);
@@ -740,38 +711,25 @@ const parse_hunk_header = (line: string): DiffEdit | null => {
 };
 
 /**
- * Parses one file's unified diff as git prints it (`git diff -U3`, or any
- * context width) into hunks — for rendering a change from the patch alone,
- * without either side's text.
+ * Parses one file's unified diff, as `git diff` prints it at any context width,
+ * into hunks, for rendering a change without either side's text.
  *
- * File header lines before the first `@@` (`diff --git`, `index`, `---`,
- * `+++`, mode, rename, and copy lines) are skipped; a patch with headers
- * and no hunks (a rename or mode change alone) or empty text parses to `[]`.
- * A count omitted from a `@@` header is 1, and the section text after the
- * closing `@@` is ignored. `\ No newline at end of file` sets `no_newline`
- * on the line before it, per `DiffLine`. Lines split on `\n` only, so `\r`
- * stays in line text as in `diff_lines`.
+ * Empty text parses to `[]`, and so do headers with no hunks: a pure rename, a
+ * mode change, or a deletion printed with `git diff -D`. Lines split on `\n`
+ * only, so `\r` stays in line text as in `diff_lines`.
  *
- * The result is checked against itself: each hunk's lines must match its
- * header's counts, hunks must be in order and not overlap, the unchanged
- * runs between hunks must be equally long on both sides, each hunk must
- * change a line, no line or hunk may follow a side's no-newline line, and
- * no empty line may be marked no-newline. A failure's `kind` tells a binary
- * patch from malformed text.
+ * Fails on text that isn't a consistent patch, as when a hunk's lines don't
+ * match its header's counts. Pass one file at a time: a second file fails after
+ * a hunk, but after headers with no hunks its hunks are returned as if they
+ * were the first file's. git prints a file replaced by a symlink as two.
  *
- * Inside a hunk an empty row is an empty unchanged line, as git prints one
- * under `diff.suppressBlankEmpty` (and `git apply` and GNU patch accept).
- * The patch must be plain exact-text output, as `diff_lines_from_edits`
- * details: `--no-textconv --no-ext-diff`, no color, no `--word-diff` (its
- * rows carry no line markers, so they mostly parse as a hunk that changes
- * nothing, which is refused), and no option that ignores whitespace or lines
- * (`-w`, `-b`, `--ignore-blank-lines`, and the like), under which a context
- * line shows one text for lines that differ between the sides. `git diff -D`
- * prints a deleted file's headers with no hunks, so it parses to `[]` like a
- * pure rename.
+ * The patch must be exact text: with git, `--no-textconv --no-ext-diff
+ * --no-color` and no `--word-diff`. Options that ignore whitespace or lines
+ * (`-w`, `-b`, `--ignore-blank-lines`, `-I`) can go undetected, and then a
+ * change is missing, or a context line holds one side's text where the two
+ * differ.
  *
  * @param patch - one file's unified diff text
- * @returns the hunks, with starts and counts as their headers give them
  */
 export const diff_hunks_parse = (
 	patch: string
@@ -837,7 +795,7 @@ export const diff_hunks_parse = (
 			}
 			hunk.lines.push(line);
 			last = line;
-			// git never prints a hunk without a change; `--word-diff` output parses as one
+			// git never prints a hunk without a change, but `--word-diff` output can parse as one
 			if (a_left === 0 && b_left === 0 && !hunk_changed) {
 				return invalid(hunk_row, 'a hunk that changes no lines, which git never prints');
 			}
@@ -983,17 +941,13 @@ export const diff_segments = (
 	return { a_ranges: join_ranges(a_ranges, join_gap), b_ranges: join_ranges(b_ranges, join_gap) };
 };
 
-/**
- * Options for `format_diff`.
- */
 export interface FormatDiffOptions {
-	/**
-	 * Prefix prepended to every output line, e.g. for indentation.
-	 */
+	/** Prefix prepended to every output line, e.g. for indentation. */
 	prefix?: string;
 	/**
-	 * Maximum number of content lines before truncating with a
-	 * `... (N more lines)` marker, 0 for unlimited.
+	 * Maximum number of hunk lines before truncating with a
+	 * `... (N more lines)` marker, 0 for unlimited. Headers and no-newline
+	 * markers don't count.
 	 *
 	 * @default 50
 	 */
@@ -1001,8 +955,12 @@ export interface FormatDiffOptions {
 }
 
 /**
- * Formats hunks as unified-diff text with `@@` headers. Colors go through
- * `print.ts`'s `st` seam — plain text until `configure_print_colors` opts in.
+ * Formats hunks as unified-diff text: the two path lines, always, then each
+ * hunk under its `@@` header. Colors go through `print.ts`'s `st`, so the text
+ * is plain until `configure_print_colors` sets a styler.
+ *
+ * It is text to read, not a patch to apply: it ends without a newline and is
+ * cut short past `max_lines`.
  *
  * @param a_path - path label for the original content
  * @param b_path - path label for the updated content
@@ -1038,18 +996,15 @@ export const format_diff = (
 	return out.join('\n');
 };
 
-/**
- * Options for `generate_diff`.
- */
 export interface GenerateDiffOptions extends FormatDiffOptions {
 	/**
-	 * See `diff_hunks`.
+	 * Unchanged lines to keep on each side of a change, as in `diff_hunks`.
 	 *
 	 * @default 3
 	 */
 	context_lines?: number;
 	/**
-	 * See `DiffOptions.max_cost`.
+	 * `DiffOptions.max_cost` for the line diff.
 	 *
 	 * @default 2048
 	 */
@@ -1057,8 +1012,10 @@ export interface GenerateDiffOptions extends FormatDiffOptions {
 }
 
 /**
- * Generates formatted unified-diff text between two strings — `diff_lines` →
- * `diff_hunks` → `format_diff`. Returns `null` if either side is binary.
+ * Generates formatted unified-diff text between two strings: `diff_lines`,
+ * then `diff_hunks`, then `format_diff`. Equal strings give the two path lines
+ * alone, not `''`. Returns `null` if either side is binary by
+ * `string_is_binary`.
  *
  * @param path - file path used for both labels
  */

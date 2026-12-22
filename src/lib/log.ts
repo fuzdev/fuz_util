@@ -3,27 +3,21 @@ import { DEV } from 'esm-env';
 import { style_text_ansi, type StyleText } from './print.ts';
 
 /**
- * Log level hierarchy from least to most verbose.
- * - `'off'`: No logging
- * - `'error'`: Only errors
- * - `'warn'`: Errors and warnings
- * - `'info'`: Errors, warnings, and info (default)
- * - `'debug'`: All messages including debug
+ * Log levels from least to most verbose. Each outputs its own messages and those of the levels
+ * before it, and `'off'` silences all but `Logger.raw`.
  */
 export type LogLevel = 'off' | 'error' | 'warn' | 'info' | 'debug';
 
 /**
- * Console interface subset used by `Logger` for output.
- * Allows custom console implementations for testing.
+ * The console methods `Logger` writes to: `error` and `warn` for the methods of those names, and
+ * `log` for `info`, `debug`, and `raw`.
  */
 export type LogConsole = Pick<typeof console, 'error' | 'warn' | 'log'>;
 
 const CHAR_ERROR = '🞩';
 const CHAR_WARN = '⚑';
-// Info logs have no character prefix - they only show the label.
-// This is by design: info is the "default" log level for standard output,
-// so it gets minimal visual noise. Error, warn, and debug have distinctive
-// prefixes to make them stand out from normal info logs.
+// Info has no character prefix, only the label, so ordinary output stays quiet
+// and error, warn, and debug stand out.
 const CHAR_DEBUG = '┆';
 
 // Pre-computed method prefix strings
@@ -40,24 +34,21 @@ const LOG_LEVEL_VALUES: Record<LogLevel, number> = {
 	debug: 4
 };
 
-/**
- * Converts a log level to its numeric value for comparison.
- * Higher numbers indicate more verbose logging.
- * @returns numeric value (0-4)
- */
+/** The level's verbosity as a number, from 0 for `'off'` to 4 for `'debug'`. */
 export const log_level_to_number = (level: LogLevel): number => LOG_LEVEL_VALUES[level];
 
-// throws unless `level` is a `LogLevel`, checked as an own key so a prototype key like
-// `'toString'` is refused
+/**
+ * Throws unless `level` is a `LogLevel`. It checks for an own key, so a prototype key like
+ * `'toString'` is refused.
+ */
 function assert_log_level(level: string): asserts level is LogLevel {
 	if (!Object.hasOwn(LOG_LEVEL_VALUES, level)) throw new Error(`Invalid log level: '${level}'`);
 }
 
 /**
- * Parses and validates a log level string.
- * @returns the validated log level, or `undefined` if `value` is `undefined` or empty
- * @throws Error if `value` is non-empty and not a `LogLevel`, a prototype key like `'toString'`
- *   included
+ * Validates a log level read as text.
+ * @returns `undefined` if `value` is `undefined` or empty
+ * @throws Error if `value` is non-empty and not a `LogLevel`
  */
 export const log_level_parse = (value: string | undefined): LogLevel | undefined => {
 	if (!value) return undefined;
@@ -65,19 +56,21 @@ export const log_level_parse = (value: string | undefined): LogLevel | undefined
 	return value;
 };
 
-// the level of a logger whose parent chain sets none, before a root calls `configure_log_level`
+/** The default level while `configure_log_level` has set none. */
 const DEFAULT_LOG_LEVEL: LogLevel = DEV ? 'debug' : 'info';
 
 let configured_level: LogLevel | null = null;
 
 /**
- * Sets the process-wide default level, for loggers whose parent chain sets no `level`. Without
- * it the default is `'debug'` in dev and `'info'` otherwise, by `esm-env`'s `DEV`, since `log.ts`
- * reads no environment: a root that reads `PUBLIC_LOG_LEVEL` passes it here, as
- * `configure_log_from_env` does, and a Vitest setup file passes `'off'` to keep test output quiet.
+ * Sets the process-wide default level, for loggers whose parent chain sets no `level`. Loggers
+ * made before the call follow it too.
  *
- * Every logger follows the call, those made before it included, since `level` is resolved on
- * each log call.
+ * Without it the default is `'debug'` when `esm-env`'s `DEV` is true and `'info'` otherwise, as in
+ * plain Node with no `NODE_ENV`. A root that reads `PUBLIC_LOG_LEVEL` calls
+ * `configure_log_from_env`, and a Vitest setup file can pass `'off'` to keep test output quiet.
+ *
+ * The setting is held by the loaded copy of `log.ts`, so a second installed copy of the package
+ * needs its own call.
  *
  * @param level - the default level, or `null` or `undefined` to return to `DEV`'s
  * @throws Error if `level` isn't a `LogLevel`
@@ -91,10 +84,10 @@ export const configure_log_level = (level: LogLevel | null | undefined): void =>
 	configured_level = level;
 };
 
-// the unstyled form of `style_text_ansi`
+/** The unstyled counterpart of `style_text_ansi`. */
 const NO_COLOR_ST: StyleText = (_, text) => text;
 
-// the `FORCE_COLOR` values that turn color on, as in Node's `node:tty`; any other value turns it off
+/** The `FORCE_COLOR` values that turn color on, as in Node's `node:tty`. Any other turns it off. */
 const FORCE_COLOR_ON = new Set(['', '1', '2', '3', 'true']);
 
 /**
@@ -128,24 +121,18 @@ export interface LogTerminals {
 }
 
 /**
- * Decides whether output is colored from the environment and which output streams are
- * terminals, for a root to pass to `configure_log_colors` and, as `style_text_ansi` or `null`,
- * to `configure_print_colors`. `configure_log_from_env` decides colors by it.
+ * Decides whether to color output, from environment variables and whether the output streams are
+ * terminals. A root passes the result to `configure_log_colors`, or calls `configure_log_from_env`
+ * to decide and set in one step. `print.ts`'s `st` is configured separately: when coloring, pass
+ * `style_text_ansi` to `configure_print_colors`.
  *
- * In order:
+ * The first of these that applies decides:
  * - `FORCE_COLOR` set, even empty: on for `''`, `'1'`, `'2'`, `'3'`, or `'true'`, as in Node,
  *   otherwise off
- * - `NO_COLOR`, `NODE_DISABLE_COLORS`, or `CLAUDECODE` set and non-empty, or `TERM` of
- *   `'dumb'`: off. `CLAUDECODE` marks a Claude Code session, whose output may not render
- *   ANSI codes.
+ * - `NO_COLOR`, `NODE_DISABLE_COLORS`, or `CLAUDECODE` (a Claude Code session) set and non-empty,
+ *   or `TERM` of `'dumb'`: off
  * - otherwise on only when both stdout and stderr are terminals, so output is never colored on
  *   one stream and plain on the other
- *
- * @param env - the variables of `LOG_COLORS_ENV_NAMES`, as `process.env` or an env handle's
- *   `get_all()`
- * @param terminals - whether stdout and stderr are terminals, read only when no variable decides,
- *   `stdout` first and `stderr` only when `stdout` is one
- * @returns whether to color
  */
 export const log_colors_detect = (env: LogColorsEnv, terminals: LogTerminals): boolean => {
 	const force_color = env.FORCE_COLOR;
@@ -159,35 +146,30 @@ export const log_colors_detect = (env: LogColorsEnv, terminals: LogTerminals): b
 let configured_colors: boolean | null = null;
 
 /**
- * Sets the process-wide colors default, for loggers whose parent chain sets no `colors`, a custom
- * `console` included. Without it output is plain, since `log.ts` reads no environment and no
- * stream: a root decides once, as with `log_colors_detect` or `configure_log_from_env`, and passes
- * its decision here, and `style_text_ansi` or `null` to `configure_print_colors`.
+ * Sets the process-wide default for `colors`, for loggers whose parent chain sets none, those with
+ * a custom `console` included. Loggers made before the call follow it too. Without it colors are
+ * off. `log_colors_detect` can make the decision, from the environment and the output streams.
  *
- * Every logger follows the call, those made before it included, since `colors` is resolved on
- * each log call.
+ * As with `configure_log_level`, each loaded copy of `log.ts` holds its own setting.
  *
- * @param colors - whether to color, or `null` or `undefined` to return to plain output
+ * @param colors - whether to color, or `null` or `undefined` to return to off
  */
 export const configure_log_colors = (colors: boolean | null | undefined): void => {
 	configured_colors = colors ?? null;
 };
 
-/**
- * The environment `configure_log_from_env` reads: `LogColorsEnv` and `PUBLIC_LOG_LEVEL`.
- */
+/** The names of the environment variables `configure_log_from_env` reads. */
 export const LOG_ENV_NAMES = [...LOG_COLORS_ENV_NAMES, 'PUBLIC_LOG_LEVEL'] as const;
 
-/**
- * The environment `configure_log_from_env` reads, a variable `undefined` when unset.
- */
+/** The environment `configure_log_from_env` reads, a variable `undefined` when unset. */
 export type LogEnv = Readonly<Partial<Record<(typeof LOG_ENV_NAMES)[number], string | undefined>>>;
 
 /**
- * Sets the process-wide `Logger` defaults from the environment, the `Logger`'s whole setup in one
- * call: the level from `PUBLIC_LOG_LEVEL`, unset or empty returning to `DEV`'s, and colors by
- * `log_colors_detect`. It sets nothing when it throws. `print.ts`'s `st` is configured apart, with
- * `configure_print_colors`.
+ * Sets the process-wide `Logger` defaults from the environment: the level from `PUBLIC_LOG_LEVEL`,
+ * and colors by `log_colors_detect`. An unset or empty `PUBLIC_LOG_LEVEL` returns the level to
+ * `DEV`'s (`configure_log_level`). It sets nothing when it throws.
+ *
+ * It leaves `print.ts`'s `st` alone, which `configure_print_colors` sets.
  *
  * @example
  * ```ts
@@ -202,8 +184,6 @@ export type LogEnv = Readonly<Partial<Record<(typeof LOG_ENV_NAMES)[number], str
  * });
  * ```
  *
- * @param env - the variables of `LOG_ENV_NAMES`, as `process.env` or an env handle's `get_all()`
- * @param terminals - whether stdout and stderr are terminals, as for `log_colors_detect`
  * @throws Error if `PUBLIC_LOG_LEVEL` is set, non-empty, and isn't a `LogLevel`
  */
 export const configure_log_from_env = (env: LogEnv, terminals: LogTerminals): void => {
@@ -214,25 +194,21 @@ export const configure_log_from_env = (env: LogEnv, terminals: LogTerminals): vo
 };
 
 /**
- * Simple, flexible logger with support for child loggers and automatic context.
+ * A leveled logger over `console`, with labeled child loggers.
  *
- * Features:
- * - Instance-based configuration, over process-wide defaults a root sets once with
- *   `configure_log_from_env`, or `configure_log_level` and `configure_log_colors`
- * - Child loggers with automatic label concatenation
- * - Parent chain inheritance for level, console, and colors
- * - Reads no environment and no stream: unconfigured, output is plain, at `'debug'` in dev and
- *   `'info'` otherwise
+ * `level`, `colors`, and `console` each resolve on every log call: the logger's own, else its
+ * nearest ancestor's, else the default. So a change to a parent, or to a default through
+ * `configure_log_from_env`, reaches the loggers that already exist.
  *
  * @example
  * ```ts
  * // Basic logger
  * const log = new Logger('app');
- * log.info('starting'); // [app] ➤ starting
+ * log.info('starting'); // [app] starting
  *
  * // Child logger
  * const db_log = log.child('db');
- * db_log.info('connected'); // [app:db] ➤ connected
+ * db_log.info('connected'); // [app:db] connected
  *
  * // Custom configuration
  * const verbose_log = new Logger('debug', { level: 'debug', colors: true });
@@ -259,12 +235,7 @@ export class Logger {
 	#cached_level?: number;
 
 	/**
-	 * Creates a new Logger instance.
-	 *
-	 * @param label - optional label for this logger. Can be `undefined` for no label, or an
-	 *   empty string `''` which is functionally equivalent (both produce no brackets in output).
-	 *   Note: Empty strings are only allowed for root loggers - child loggers cannot have empty labels.
-	 * @param options - optional configuration for level, colors, and console
+	 * @param label - shown in brackets before each message, with no brackets for `undefined` or `''`
 	 */
 	constructor(label?: string, options: LoggerOptions = {}) {
 		this.label = label;
@@ -284,8 +255,8 @@ export class Logger {
 	}
 
 	/**
-	 * Dynamic getter for level - checks override, then parent, then the process-wide default:
-	 * `configure_log_level`'s, else `'debug'` in dev and `'info'` otherwise.
+	 * The logger's own level, else its nearest ancestor's, else the default (`configure_log_level`).
+	 * Setting it gives the logger its own, until `clear_level_override`.
 	 */
 	get level(): LogLevel {
 		if (this.#level_override !== undefined) {
@@ -297,18 +268,18 @@ export class Logger {
 		return configured_level ?? DEFAULT_LOG_LEVEL;
 	}
 
-	/**
-	 * Setter for level - creates override.
-	 */
 	set level(value: LogLevel) {
 		assert_log_level(value); // throws if not a `LogLevel`, `''` included
 		this.#level_override = value;
 	}
 
 	/**
-	 * Dynamic getter for colors - checks override, then parent, then the process-wide default:
-	 * `configure_log_colors`'s, else off. Output is styled exactly when this is `true`, so an
-	 * override or a configured value forces colors on or off whatever the output stream is.
+	 * Whether the prefix and label are styled: the logger's own setting, else its nearest ancestor's,
+	 * else the default (`configure_log_colors`). `true` writes ANSI codes whatever the output stream
+	 * is. Setting it gives the logger its own, until `clear_colors_override`.
+	 *
+	 * Logged arguments are left to the console. On a terminal, Node's console can style numbers and
+	 * objects even when this is `false`.
 	 */
 	get colors(): boolean {
 		if (this.#colors_override !== undefined) {
@@ -320,15 +291,13 @@ export class Logger {
 		return configured_colors ?? false;
 	}
 
-	/**
-	 * Setter for colors - creates override.
-	 */
 	set colors(value: boolean) {
 		this.#colors_override = value;
 	}
 
 	/**
-	 * Dynamic getter for console - checks override, then parent, then global console.
+	 * The logger's own console, else its nearest ancestor's, else the global `console`. Setting it
+	 * gives the logger its own, until `clear_console_override`.
 	 */
 	get console(): LogConsole {
 		if (this.#console_override !== undefined) {
@@ -340,18 +309,11 @@ export class Logger {
 		return console;
 	}
 
-	/**
-	 * Setter for console - creates override.
-	 */
 	set console(value: LogConsole) {
 		this.#console_override = value;
 	}
 
-	/**
-	 * Gets the root logger by walking up the parent chain.
-	 * Useful for setting global configuration that affects all child loggers.
-	 * @returns the root logger (the one without a parent)
-	 */
+	/** The topmost ancestor, or this logger itself when it has no parent. */
 	get root(): Logger {
 		let current: Logger = this; // eslint-disable-line consistent-this, @typescript-eslint/no-this-alias
 		while (current.parent) {
@@ -360,24 +322,14 @@ export class Logger {
 		return current;
 	}
 
-	/**
-	 * Clears the level override for this logger, restoring inheritance from parent.
-	 * After calling this, the logger will dynamically inherit the level from its parent
-	 * (or use the default level if it has no parent).
-	 * @mutates this - clears `#level_override` and the cached `#cached_level_string` / `#cached_level` so subsequent calls walk the parent chain
-	 */
+	/** Removes the logger's own level, so it follows its parent, or the default, again. */
 	clear_level_override(): void {
 		this.#level_override = undefined;
 		this.#cached_level_string = undefined;
 		this.#cached_level = undefined;
 	}
 
-	/**
-	 * Clears the colors override for this logger, restoring inheritance from parent.
-	 * After calling this, the logger will dynamically inherit colors from its parent
-	 * (or use the default colors behavior if it has no parent).
-	 * @mutates this - clears `#colors_override` and invalidates the cached prefix strings (`#cached_colors`, `#cached_error`, `#cached_warn`, `#cached_info`, `#cached_debug`) so prefixes recompute on next log call
-	 */
+	/** Removes the logger's own `colors`, so it follows its parent, or the default, again. */
 	clear_colors_override(): void {
 		this.#colors_override = undefined;
 		// Invalidate prefix caches since colors affect them
@@ -388,23 +340,14 @@ export class Logger {
 		this.#cached_debug = undefined;
 	}
 
-	/**
-	 * Clears the console override for this logger, restoring inheritance from parent.
-	 * After calling this, the logger will dynamically inherit the console from its parent
-	 * (or use the global console if it has no parent).
-	 */
+	/** Removes the logger's own console, so it follows its parent, or the global one, again. */
 	clear_console_override(): void {
 		this.#console_override = undefined;
 	}
 
 	/**
-	 * Ensures prefix cache is valid by checking if colors configuration changed.
-	 * Uses pull-based invalidation: checks colors on each access and invalidates cached
-	 * prefixes if colors changed. This automatically handles inheritance changes since
-	 * `this.colors` getter walks the parent chain on each access.
-	 *
-	 * Invalidates all 4 cached prefix strings when colors change, since they all depend
-	 * on the color configuration.
+	 * Drops the cached prefixes when `colors` has changed. Each prefix getter calls it first, since
+	 * nothing tells a logger that an ancestor or the default changed.
 	 */
 	#ensure_cache_valid(): void {
 		const current_colors = this.colors;
@@ -418,10 +361,7 @@ export class Logger {
 		}
 	}
 
-	/**
-	 * Formats the label portion of log output with the given style function.
-	 * Applies color styling if enabled, otherwise returns plain bracketed label.
-	 */
+	/** The label in brackets, or `''` when there is none. */
 	#format_label(st: StyleText, colored: boolean): string {
 		if (!this.label) return '';
 
@@ -430,11 +370,6 @@ export class Logger {
 			: `[${this.label}]`;
 	}
 
-	/**
-	 * Gets the formatted error prefix, lazily computing and caching if needed.
-	 * Lazy computation means prefixes are only built when the corresponding log method
-	 * is first called, avoiding work for unused log levels.
-	 */
 	#get_error_prefix(): string {
 		this.#ensure_cache_valid();
 		if (this.#cached_error === undefined) {
@@ -446,9 +381,6 @@ export class Logger {
 		return this.#cached_error;
 	}
 
-	/**
-	 * Gets the formatted warn prefix, lazily computing and caching if needed.
-	 */
 	#get_warn_prefix(): string {
 		this.#ensure_cache_valid();
 		if (this.#cached_warn === undefined) {
@@ -460,10 +392,7 @@ export class Logger {
 		return this.#cached_warn;
 	}
 
-	/**
-	 * Gets the formatted info prefix, lazily computing and caching if needed.
-	 * Note: info has no colored prefix character, only the label.
-	 */
+	/** The label alone, `''` when there is none. */
 	#get_info_prefix(): string {
 		this.#ensure_cache_valid();
 		if (this.#cached_info === undefined) {
@@ -474,9 +403,6 @@ export class Logger {
 		return this.#cached_info;
 	}
 
-	/**
-	 * Gets the formatted debug prefix, lazily computing and caching if needed.
-	 */
 	#get_debug_prefix(): string {
 		this.#ensure_cache_valid();
 		if (this.#cached_debug === undefined) {
@@ -488,12 +414,6 @@ export class Logger {
 		return this.#cached_debug;
 	}
 
-	/**
-	 * Gets the cached numeric level value, updating cache if level changed.
-	 * Called on every log method invocation to check if the message should be filtered.
-	 * Caches the numeric value (from LOG_LEVEL_VALUES dictionary) to avoid repeated lookups.
-	 * Uses pull-based invalidation: checks `this.level` getter which handles inheritance.
-	 */
 	#get_cached_level(): number {
 		const current_level_string = this.level;
 		if (this.#cached_level_string !== current_level_string) {
@@ -504,15 +424,11 @@ export class Logger {
 	}
 
 	/**
-	 * Creates a child logger with automatic label concatenation.
-	 * Children inherit parent configuration unless overridden.
+	 * Creates a logger that inherits this one's `level`, `colors`, and `console` where `options` sets
+	 * none.
 	 *
-	 * @param label - child label (will be concatenated with parent label using `:`)
-	 *   Cannot be an empty string - empty labels would result in confusing output like `parent:`
-	 *   with a trailing colon. Use `undefined` or `''` only for root loggers.
-	 * @param options - optional configuration overrides
-	 * @returns new `Logger` instance with concatenated label
-	 * @throws Error if label is an empty string
+	 * @param label - joined to this logger's label with `:`, or used alone when it has none
+	 * @throws Error if `label` is empty
 	 *
 	 * @example
 	 * ```ts
@@ -536,30 +452,19 @@ export class Logger {
 		return new Logger(child_label, internal_options);
 	}
 
-	/**
-	 * Logs an error message with `🞩error🞩` prefix.
-	 * Only outputs if current level is `error` or higher.
-	 */
+	/** Logs to `console.error` after `🞩error🞩` and the label, at every level but `'off'`. */
 	error(...args: Array<unknown>): void {
 		if (this.#get_cached_level() < LOG_LEVEL_VALUES.error) return;
 		this.console.error(this.#get_error_prefix(), ...args);
 	}
 
-	/**
-	 * Logs a warning message with `⚑warn⚑` prefix.
-	 * Only outputs if current level is `warn` or higher.
-	 */
+	/** Logs to `console.warn` after `⚑warn⚑` and the label, at `'warn'` and more verbose levels. */
 	warn(...args: Array<unknown>): void {
 		if (this.#get_cached_level() < LOG_LEVEL_VALUES.warn) return;
 		this.console.warn(this.#get_warn_prefix(), ...args);
 	}
 
-	/**
-	 * Logs an informational message.
-	 * Unlike error/warn/debug, info has no character prefix - only the label is shown.
-	 * This keeps standard output clean since info is the default log level.
-	 * Only outputs if current level is `info` or higher.
-	 */
+	/** Logs to `console.log` after the label alone, at `'info'` and `'debug'`. */
 	info(...args: Array<unknown>): void {
 		if (this.#get_cached_level() < LOG_LEVEL_VALUES.info) return;
 		const prefix = this.#get_info_prefix();
@@ -570,49 +475,33 @@ export class Logger {
 		}
 	}
 
-	/**
-	 * Logs a debug message with `┆debug┆` prefix.
-	 * Only outputs if current level is `debug`.
-	 */
+	/** Logs to `console.log` after `┆debug┆` and the label, at `'debug'` only. */
 	debug(...args: Array<unknown>): void {
 		if (this.#get_cached_level() < LOG_LEVEL_VALUES.debug) return;
 		this.console.log(this.#get_debug_prefix(), ...args);
 	}
 
-	/**
-	 * Logs raw output without any prefix, formatting, or level filtering.
-	 * Bypasses the logger's level checking, prefix formatting, and color application entirely.
-	 *
-	 * Note: This method ignores the configured log level - it always outputs regardless of
-	 * whether the logger is set to `'off'` or any other level.
-	 */
+	/** Logs to `console.log` with no prefix or label, at every level, `'off'` included. */
 	raw(...args: Array<unknown>): void {
 		this.console.log(...args);
 	}
 }
 
 export interface LoggerOptions {
-	/**
-	 * Log level for this logger instance.
-	 * Inherits from parent or defaults to the process-wide default (see the `Logger` `level` getter).
-	 */
+	/** The logger's own level. Omitted, its parent's, or the default (`configure_log_level`). */
 	level?: LogLevel;
 
-	/**
-	 * Console interface for output.
-	 * Inherits from parent or defaults to global console.
-	 * Useful for testing.
-	 */
+	/** Where the logger writes. Omitted, its parent's, or the global `console`. */
 	console?: LogConsole;
 
 	/**
-	 * Whether to use colors in output, forcing them on or off whatever the output stream is.
-	 * Inherits from parent or defaults to `configure_log_colors`'s value, else off.
+	 * Whether to style the prefix and label with ANSI codes, whatever the output stream is.
+	 * Omitted, its parent's, or the default (`configure_log_colors`).
 	 */
 	colors?: boolean;
 }
 
-// Internal type for child() implementation
+/** Adds the `parent` that only `Logger.child` passes. */
 interface InternalLoggerOptions extends LoggerOptions {
 	parent?: Logger;
 }
