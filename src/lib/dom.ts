@@ -83,6 +83,19 @@ export const swallow = <
 	return event;
 };
 
+/**
+ * Whether an input method (IME) holds the key of a keyboard event, so that nothing else should act
+ * on it, such as submitting a form on the Enter that confirms the composed text. Checks the three
+ * ways browsers report it: `isComposing`, a `key` of `Process`, and a `keyCode` of 229, the only
+ * one Safari gives that Enter.
+ */
+export const is_key_composing = (event: {
+	readonly isComposing: boolean;
+	readonly key: string;
+	/** Deprecated in the DOM's types, and still the only sign in Safari. */
+	readonly keyCode?: number;
+}): boolean => event.isComposing || event.key === 'Process' || event.keyCode === 229;
+
 // TODO improve these types, the motivation was the strictness of Svelte DOM types
 /**
  * Creates an event handler that calls `cb` with the `value` of the event's target. It calls `swallow`
