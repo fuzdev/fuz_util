@@ -308,9 +308,9 @@ describe('sequential insert stress — keys stay ordered and bounded', () => {
 	});
 
 	test('repeated middle-insert (always split the current first gap)', () => {
-		// Worst case for `strict_between` growth: keep inserting between the
-		// fixed lower bound and the most-recent key, so the gap shrinks every
-		// step and the algorithm must extend length monotonically.
+		// Keep inserting between the fixed lower bound and the most-recent key,
+		// so the gap shrinks every step and the algorithm must extend length
+		// monotonically.
 		let next = 'b';
 		for (let i = 0; i < 200; i++) {
 			const k = fractional_index_between('a', next, { jitter: false });

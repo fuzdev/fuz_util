@@ -73,8 +73,8 @@ fuz_util is a **foundational utility library**:
   declared, never extracted from the bytes), `PutStreamOutcome` (the
   bounded-memory `put_stream` hash + size). Interface only — backend
   implementations live downstream (zero backend deps here)
-- `fractional_index.ts` - lex-ordered key generation for ordered lists
-  without rebalancing (`fractional_index_between`,
+- `fractional_index.ts` - lex-ordered key generation for ordered lists, where
+  an insert moves no other key (`fractional_index_between`,
   `fractional_indices_between`; base62 alphabet, helper-side jitter,
   `FRACTIONAL_INDEX_REGEX` / `_LENGTH_MAX`)
 - `diff.ts` - line + intra-line char diffs via greedy Myers (`diff_lines`

@@ -1,13 +1,12 @@
 /**
- * Shared helper functions for Svelte preprocessors.
+ * Helpers for Svelte preprocessors: reading static strings out of a parsed component, resolving
+ * its imports, and editing its script.
  *
- * Provides AST utilities for detecting static content, resolving imports,
- * managing import statements, and escaping strings for Svelte templates.
- * Used by `svelte_preprocess_mdz` in fuz_ui, `svelte_preprocess_fuz_code`
- * in fuz_code, and potentially other Svelte preprocessors.
+ * They take the modern AST (`parse(source, {modern: true})`). The edits use its positions, so give
+ * them the source it was parsed from.
  *
- * Uses `import type` from `svelte/compiler` for AST types only — no runtime
- * Svelte dependency. Consumers must have `svelte` installed for type resolution.
+ * The AST types come from `svelte` and `@types/estree`, which are optional peer dependencies.
+ * Nothing is imported from either at runtime.
  *
  * @module
  */
@@ -24,29 +23,19 @@ import type { AST } from 'svelte/compiler';
 
 import { to_error_message } from './error.ts';
 
-/** Import metadata for a single import specifier. */
 export interface PreprocessImportInfo {
-	/** The module path to import from. */
 	path: string;
-	/** Whether this is a default or named import. */
 	kind: 'default' | 'named';
 }
 
-/** Information about a resolved component import. */
 export interface ResolvedComponentImport {
-	/** The `ImportDeclaration` AST node that provides this name. */
 	import_node: ImportDeclaration;
-	/** The specific import specifier for this name. */
 	specifier: ImportSpecifier | ImportDefaultSpecifier;
 }
 
 /**
- * Finds an attribute by name on a component AST node.
- *
- * Iterates the node's `attributes` array and returns the first `Attribute`
- * node whose `name` matches. Skips `SpreadAttribute`, directive, and other node types.
- *
- * @returns the matching `Attribute` node, or `undefined` if not found
+ * The first plain attribute named `name`. Spreads and directives aren't searched, so a
+ * `{...props}` or a `bind:` can still set a prop this doesn't find.
  */
 export const find_attribute = (node: AST.Component, name: string): AST.Attribute | undefined => {
 	for (const attr of node.attributes) {
@@ -58,16 +47,13 @@ export const find_attribute = (node: AST.Component, name: string): AST.Attribute
 };
 
 /**
- * Recursively evaluates an expression AST node to a static string value.
+ * The static string value of an expression, or `null` when it isn't known.
  *
- * Handles string `Literal`, `TemplateLiteral` (including interpolations when all
- * expressions resolve), `BinaryExpression` with `+`, and `Identifier` lookup
- * via an optional bindings map built by `build_static_bindings`.
- * Returns `null` for dynamic expressions, non-string literals, or unsupported node types.
+ * Reads string literals, template literals, `+`, and the names in `bindings`
+ * (`build_static_bindings`). Anything else is `null`.
  *
- * @param expr - an ESTree expression AST node
- * @param bindings - optional map of variable names to their resolved static string values
- * @returns the resolved static string, or `null` if the expression is dynamic
+ * Names are looked up without regard to scope. An `{#each}` or snippet variable that shadows one
+ * of `bindings` is given that binding's value.
  */
 export const evaluate_static_expr = (
 	expr: Expression,
@@ -106,19 +92,11 @@ export const evaluate_static_expr = (
 };
 
 /**
- * Extracts a static string value from a Svelte attribute value AST node.
+ * The static string value of an attribute, or `null` when it isn't known.
  *
- * Handles three forms:
- * - Boolean `true` (bare attribute like `inline`) -- returns `null`.
- * - Array with a single `Text` node (quoted attribute like `content="text"`) --
- *   returns the text data.
- * - `ExpressionTag` (expression like `content={'text'}`) -- delegates to `evaluate_static_expr`.
- *
- * Returns `null` for null literals, mixed arrays, dynamic expressions, and non-string values.
- *
- * @param value - the attribute value from `AST.Attribute['value']`
- * @param bindings - optional map of variable names to their resolved static string values
- * @returns the resolved static string, or `null` if the value is dynamic
+ * An `{expression}` is read by `evaluate_static_expr`. A quoted value is read when it is text
+ * alone, with its entities decoded, and is `null` when it has an expression in it, even a static
+ * one. An attribute with no value is `null` too.
  */
 export const extract_static_string = (
 	value: AST.Attribute['value'],
@@ -143,32 +121,22 @@ export const extract_static_string = (
 	return evaluate_static_expr(expr, bindings);
 };
 
-/** A single branch in a conditional chain extracted from nested ternary expressions. */
+/** One branch of a chain of ternaries. */
 export interface ConditionalChainBranch {
-	/** The source text of the test expression, or `null` for the final else branch. */
+	/** The source text of the test, or `null` for the final else. */
 	test_source: string | null;
-	/** The resolved static string value for this branch. */
 	value: string;
 }
 
 /**
- * Extracts a chain of conditional expressions where all leaf values are static strings.
+ * The branches of a ternary whose results are all static strings, in source order with the final
+ * else last. `a ? 'x' : b ? 'y' : 'z'` has three.
  *
- * Handles nested ternaries like `a ? 'x' : b ? 'y' : 'z'` by iteratively walking
- * the right-recursive `ConditionalExpression` chain. At each level, evaluates the
- * consequent via `evaluate_static_expr` and continues into the alternate if it is
- * another `ConditionalExpression`. The final alternate is the else branch.
+ * `null` when the value isn't a ternary, when `evaluate_static_expr` can't read one of the
+ * results, or past 10 branches. A ternary is followed only in the else position, so one in another
+ * result makes the whole value `null`.
  *
- * Returns `null` if the attribute value is not an `ExpressionTag` containing a
- * `ConditionalExpression`, if any leaf fails to resolve to a static string, or
- * if the chain exceeds 10 branches (safety limit).
- *
- * A 2-branch result covers the simple ternary case (`a ? 'x' : 'y'`).
- *
- * @param value - the attribute value from `AST.Attribute['value']`
- * @param source - the full source string (needed to slice test expression source text)
- * @param bindings - map of variable names to their resolved static string values
- * @returns array of conditional chain branches, or `null` if not extractable
+ * @param source - the source the AST was parsed from, for `test_source`
  */
 export const try_extract_conditional_chain = (
 	value: AST.Attribute['value'],
@@ -213,18 +181,10 @@ export const try_extract_conditional_chain = (
 // cache invalidation when the imported file changes. Start with relative .ts/.js only.
 
 /**
- * Builds a map of statically resolvable `const` bindings from a Svelte AST.
+ * The top-level `const`s of both scripts whose values are static strings, by name.
  *
- * Scans top-level `const` variable declarations in both instance and module scripts.
- * For each declarator with a plain `Identifier` pattern and a statically evaluable
- * initializer, adds the binding to the map. Processes declarations in source order
- * so that chained references resolve: `const a = 'x'; const b = a;` maps `b` to `'x'`.
- *
- * Skips destructuring patterns, `let`/`var` declarations, and declarations
- * whose initializers reference dynamic values.
- *
- * @param ast - the parsed Svelte AST root node
- * @returns map of variable names to their resolved static string values
+ * A value can use the names declared above it in the same script. When both scripts declare a
+ * name, the module script's value wins, though the template sees the instance's.
  */
 export const build_static_bindings = (ast: AST.Root): Map<string, string> => {
 	const bindings: Map<string, string> = new Map();
@@ -246,16 +206,11 @@ export const build_static_bindings = (ast: AST.Root): Map<string, string> => {
 };
 
 /**
- * Resolves local names that import from specified source paths.
+ * The local names imported from `component_imports` in either script, with the nodes needed to
+ * remove each import. An aliased import is under its alias. Namespace and type-only imports are
+ * left out.
  *
- * Scans `ImportDeclaration` nodes in both the instance and module scripts.
- * Handles default, named, and aliased imports. Skips namespace imports
- * and `import type` declarations (both whole-declaration and per-specifier).
- * Returns import node references alongside names to support import removal.
- *
- * @param ast - the parsed Svelte AST root node
- * @param component_imports - array of import source paths to match against
- * @returns map of local names to their resolved import info
+ * @param component_imports - import paths, matched exactly
  */
 export const resolve_component_names = (
 	ast: AST.Root,
@@ -282,10 +237,8 @@ export const resolve_component_names = (
 };
 
 /**
- * Finds the position to insert new import statements within a script block.
- *
- * Returns the end position of the last `ImportDeclaration`, or the start
- * of the script body content if no imports exist.
+ * The offset to insert imports at: the end of the last import, or right after the opening
+ * `<script>` tag when there are none.
  */
 export const find_import_insert_position = (script: AST.Script): number => {
 	let last_import_end = -1;
@@ -302,14 +255,11 @@ export const find_import_insert_position = (script: AST.Script): number => {
 };
 
 /**
- * Generates indented import statement lines from an import map.
+ * Import statements, one to a line, with no newline before the first or after the last. The
+ * default imports come first, then one statement for each path with named imports.
  *
- * Default imports produce `import Name from 'path';` lines.
- * Named imports are grouped by path into `import {a, b} from 'path';` lines.
- *
- * @param imports - map of local names to their import info
- * @param indent - indentation prefix for each line @default '\t'
- * @returns a string of newline-separated import statements
+ * @param imports - keyed by local name, which for a named import is also the exported name
+ * @param indent - what each line starts with, a tab when omitted
  */
 export const generate_import_lines = (
 	imports: Map<string, PreprocessImportInfo>,
@@ -342,15 +292,11 @@ export const generate_import_lines = (
 };
 
 /**
- * ESTree node fields that contain `Identifier` nodes which are NOT binding references.
+ * The fields, by node type, whose `Identifier` isn't a reference, such as the `property` of
+ * `obj.Mdz`. An entry with `when_not_computed` doesn't apply to `obj[Mdz]`, where it is one.
  *
- * Keyed by node type. Each entry lists fields to skip during identifier search,
- * optionally conditioned on the node's `computed` property being falsy.
- *
- * Examples of non-reference positions:
- * - `obj.Mdz` — `MemberExpression.property` when `computed: false`
- * - `{ Mdz: value }` — `Property.key` when `computed: false`
- * - `label: for(...)` — `LabeledStatement.label`
+ * A missing entry makes `has_identifier_in_tree` report a reference that isn't one, which only
+ * keeps code that could go. A wrong entry hides a real one, and a caller then removes code in use.
  */
 const NON_REFERENCE_FIELDS: Map<
 	string,
@@ -366,24 +312,16 @@ const NON_REFERENCE_FIELDS: Map<
 ]);
 
 /**
- * Checks if an identifier with the given name appears anywhere in an AST subtree.
+ * Whether an `Identifier` named `name` is in an AST subtree. The property in `obj.name`, a plain
+ * object or class key, and a label don't count. Other names do even when they aren't references,
+ * such as a declaration that shadows `name` or a key in a type.
  *
- * Recursively walks all object and array properties of the tree, matching
- * ESTree `Identifier` nodes (`{type: 'Identifier', name}`). Nodes in the
- * `skip` set are excluded from traversal — used to skip `ImportDeclaration`
- * nodes so the import's own specifier identifier doesn't false-positive.
+ * Some references in a Svelte component aren't `Identifier` nodes with that name and are missed,
+ * such as a component tag (`<Mdz />`), a directive's own name (`use:tooltip`), the shorthand
+ * `style:color`, and a store read (`$count`). Before removing what `name` refers to, check for
+ * those separately.
  *
- * Skips `Identifier` nodes in non-reference positions defined by
- * `NON_REFERENCE_FIELDS` — for example, `obj.Mdz` (non-computed member property),
- * `{ Mdz: value }` (non-computed object key), and statement labels.
- *
- * Safe for Svelte template ASTs: `Component.name` is a plain string property
- * (not an `Identifier` node), so `<Mdz>` tags do not produce false matches.
- *
- * @param node - the AST subtree to search
- * @param name - the identifier name to look for
- * @param skip - set of AST nodes to skip during traversal
- * @returns `true` if a matching `Identifier` node is found
+ * @param skip - nodes to leave out along with what is under them, such as the import to remove
  */
 export const has_identifier_in_tree = (
 	node: unknown,
@@ -408,22 +346,11 @@ export const has_identifier_in_tree = (
 };
 
 /**
- * Escapes text for safe embedding in Svelte template markup.
- *
- * Uses a single-pass regex replacement to avoid corruption that occurs with sequential
- * `.replace()` calls (where the second replace matches characters introduced by the first).
- *
- * Escapes four characters:
- * - `{` → `{'{'}` and `}` → `{'}'}` — prevents Svelte expression interpretation
- * - `<` → `&lt;` — prevents HTML/Svelte tag interpretation
- * - `&` → `&amp;` — prevents HTML entity interpretation
- *
- * The `&` escaping is necessary because runtime `MdzNodeView.svelte` renders text
- * with `{node.content}` (a Svelte expression), which auto-escapes `&` to `&amp;`.
- * The preprocessor emits raw template text where `&` is NOT auto-escaped, so
- * manual escaping is required to match the runtime behavior.
+ * Escapes text to go between tags in Svelte markup: `{`, `}`, `<`, and `&`. An entity in `text` is
+ * escaped again and renders as written. Quotes aren't escaped, so this isn't for attribute values.
  */
 export const escape_svelte_text = (text: string): string =>
+	// one pass, since the replacements for braces contain braces
 	text.replace(/[{}<&]/g, (ch) => {
 		switch (ch) {
 			case '{':
@@ -440,14 +367,10 @@ export const escape_svelte_text = (text: string): string =>
 	});
 
 /**
- * Removes a single-declarator `VariableDeclaration` from source using MagicString.
+ * Removes a variable declaration, with its indentation and the newline after it. All of its
+ * declarators go, so check first that `declaration_node.declarations.length` is 1.
  *
- * Consumes leading whitespace (tabs/spaces) and trailing newline to avoid leaving
- * blank lines. Only safe for single-declarator statements (`const x = 'val';`);
- * callers must verify `node.declarations.length === 1` before calling.
- *
- * @param declaration_node - the `VariableDeclaration` AST node with Svelte position data
- * @mutates s - removes the declaration's character range
+ * @param s - a `MagicString` over `source`
  */
 export const remove_variable_declaration = (
 	s: { remove: (start: number, end: number) => unknown },
@@ -458,13 +381,9 @@ export const remove_variable_declaration = (
 };
 
 /**
- * Removes an `ImportDeclaration` from source using MagicString.
+ * Removes an import statement, with its indentation and the newline after it.
  *
- * Consumes leading whitespace (tabs/spaces) and trailing newline to avoid leaving
- * blank lines.
- *
- * @param import_node - the `ImportDeclaration` AST node with Svelte position data
- * @mutates s - removes the declaration's character range
+ * @param s - a `MagicString` over `source`
  */
 export const remove_import_declaration = (
 	s: { remove: (start: number, end: number) => unknown },
@@ -474,13 +393,6 @@ export const remove_import_declaration = (
 	remove_positioned_node(s, import_node, source);
 };
 
-/**
- * Removes a positioned AST node from source, consuming surrounding whitespace.
- *
- * Consumes leading whitespace (tabs/spaces) and trailing newline to avoid leaving
- * blank lines. Shared implementation for `remove_variable_declaration` and
- * `remove_import_declaration`.
- */
 const remove_positioned_node = (
 	s: { remove: (start: number, end: number) => unknown },
 	node: { start: number; end: number },
@@ -505,19 +417,16 @@ const remove_positioned_node = (
 };
 
 /**
- * Removes a specifier from a multi-specifier import declaration by
- * reconstructing the statement without the removed specifier.
+ * Removes one specifier from an import that has others, by writing the statement again without it.
+ * When it is the only one this does nothing, and `additional_lines` isn't written either: use
+ * `remove_import_declaration`.
  *
- * Overwrites the entire declaration range to avoid character-level comma surgery.
+ * The new statement leaves out comments, import attributes, and any `type` keyword.
  *
- * Handles:
- * - `import Mdz, {other} from '...'` → `import {other} from '...'`
- * - `import {default as Mdz, other} from '...'` → `import {other} from '...'`
- * - `import {Mdz, other} from '...'` → `import {other} from '...'`
- *
- * @param additional_lines - extra content appended after the reconstructed import
- *   (used to bundle new imports into the overwrite to avoid MagicString boundary conflicts).
- * @mutates s - overwrites the import declaration's character range
+ * @param s - a `MagicString` over `source`
+ * @param additional_lines - text to put right after the statement, starting with its own newline.
+ *   New imports that would go at the end of this statement belong here, since the overwrite
+ *   discards an earlier `appendLeft` at that offset.
  */
 export const remove_import_specifier = (
 	s: { overwrite: (start: number, end: number, content: string) => unknown },
@@ -559,7 +468,6 @@ export const remove_import_specifier = (
 	s.overwrite(line_start, node.end, `${indent}${reconstructed}${additional_lines}`);
 };
 
-/** Formats named/namespace specifiers as comma-separated string. */
 const format_named_specifiers = (specs: Array<ImportDeclaration['specifiers'][number]>): string =>
 	specs
 		.map((spec) => {
@@ -575,11 +483,11 @@ const format_named_specifiers = (specs: Array<ImportDeclaration['specifiers'][nu
 		.join(', ');
 
 /**
- * Handles errors during Svelte preprocessing with configurable behavior.
+ * Reports that preprocessing failed, by throwing or with `console.error`. After logging it
+ * returns, so the caller has to go on without a result.
  *
- * @param prefix - log prefix (e.g. `'[fuz-mdz]'`, `'[fuz-code]'`)
- * @param on_error - `'throw'` to re-throw as a new Error, `'log'` to console.error
- * @throws Error wrapping `error` (with original as `cause`) when `on_error` is `'throw'`
+ * @param prefix - what the message starts with, such as `'[fuz-mdz]'`
+ * @throws Error with `error` as its `cause`, when `on_error` is `'throw'`
  */
 export const handle_preprocess_error = (
 	error: unknown,

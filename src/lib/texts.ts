@@ -13,26 +13,25 @@
  * export type ClassroomTexts = Texts<typeof CLASSROOM_TEXT_SET>;
  * ```
  *
- * and reads it through `create_texts` — `t.members()`,
+ * and reads it through `create_texts`: `t.members()`,
  * `t.member_count({count})`. An app names its languages once:
  *
  * ```ts
  * export const {define_texts, extend_texts} = create_text_definers<'es' | 'fr'>();
  * ```
  *
- * and with its `define_texts` writes each translation beside its English,
- * and with its `extend_texts` adds its languages to a library's set, holding
- * the translations to that set's keys and leaving the English where the
+ * The app's `define_texts` takes each translation beside its English. Its
+ * `extend_texts` translates a library's set, whose English stays where the
  * library wrote it.
  *
- * The grammar is `{name}` substitution and nothing else, and plurals are
- * objects keyed by plural category rather than ICU syntax. A text with a
- * `{count}` may be plural forms in any language whatever its English is, so
- * English can say `'{count} active'` and Spanish `activa` / `activas`. A set stays
- * data: a translator's export, a coverage report, or a JSON twin for another
- * language is a walk over it. English is required; every other language falls
- * back to it, and `draft` lists the languages whose wording no person has
- * reviewed.
+ * The grammar is `{name}` substitution and nothing else, with ASCII letters,
+ * digits, and `_` in a name. Plurals are objects keyed by plural category
+ * rather than ICU syntax. A text with a `{count}` can have plural forms in any
+ * language whatever its English is, so English can say `'{count} active'` and
+ * Spanish `activa` / `activas`. A set stays data: a translator's export, a
+ * coverage report, or a JSON twin for another language is a walk over it.
+ * English is required, and every other language falls back to it. `draft` lists
+ * the languages whose wording no person has reviewed.
  *
  * Write one whole sentence per text: a noun interpolated into a sentence
  * (`Delete {thing}`) can't take the agreement other languages need. A value
@@ -48,8 +47,8 @@ export type PluralCategory = Intl.LDMLPluralRule;
 
 /**
  * A plural text's forms in one language, keyed by plural category. `other` is
- * required: it's the form for every count a language's rule doesn't single
- * out, and for every count in a language with no plural rule.
+ * required: it stands in for any category left out, and it is the form for every
+ * count in a locale with no plural rule (`TextContext.intl_tag`).
  */
 export type PluralForms = { other: string } & Partial<
 	Record<Exclude<PluralCategory, 'other'>, string>
@@ -97,7 +96,8 @@ const TEXT_SET_MARK: unique symbol = Symbol.for('@fuzdev/fuz_util/texts.text_set
 
 /**
  * A text set: what `define_texts` and `extend_texts` return — the
- * definitions, marked so a set is told apart from any other export.
+ * definitions, marked so a set is told apart from any other export. A spread
+ * copy of a set loses the mark.
  */
 export type TextSet<
 	T extends Record<string, TextValue> = Record<string, TextValue>,
@@ -114,7 +114,7 @@ export type AnyTextSet = Readonly<Record<string, AnyTextDef>> & {
 /** The keys of the texts of the set `S`. */
 type TextSetKey<S> = Exclude<keyof S, typeof TEXT_SET_MARK>;
 
-/** Marks `defs` as a text set, the mark hidden from `Object.entries` and JSON. */
+/** Marks `defs` itself as a text set. The mark isn't enumerable, so a spread copy loses it. */
 const mark_text_set = <T extends object>(defs: T): T =>
 	Object.defineProperty(defs, TEXT_SET_MARK, { value: true });
 
@@ -141,7 +141,6 @@ export type TextTranslations<S, L extends string> = {
 	readonly [K in keyof TextSetEnglish<S>]: TextTranslation<TextSetEnglish<S>[K], L> | null;
 };
 
-/** The two definers for one app's languages, as `create_text_definers` returns them. */
 export interface TextDefiners<L extends string> {
 	/**
 	 * Declares a text set, each text's English beside its translations into
@@ -152,9 +151,9 @@ export interface TextDefiners<L extends string> {
 		[K in keyof T]: TextDef<T[K], L>;
 	}) => TextSet<T, L>;
 	/**
-	 * A library's text set with `L` added: the set's English as the library
-	 * wrote it, and `translations`' wording beside each — every key of the set,
-	 * each its translations or `null` for none yet.
+	 * A copy of a library's text set in the languages `L`: each text's English as
+	 * the library wrote it, beside its wording from `translations`. Any
+	 * translations `set` already has are dropped.
 	 */
 	extend_texts: <S extends AnyTextSet>(
 		set: S,
@@ -165,8 +164,6 @@ export interface TextDefiners<L extends string> {
 /**
  * The definers for an app's languages `L`, named once so every translation's
  * locale is checked and no call names them again.
- *
- * @returns `define_texts` and `extend_texts`, both over `L`
  */
 export const create_text_definers = <L extends string>(): TextDefiners<L> => ({
 	define_texts: (defs) => mark_text_set(defs) as never,
@@ -180,11 +177,7 @@ export const create_text_definers = <L extends string>(): TextDefiners<L> => ({
 	}
 });
 
-/**
- * Declares a text set in English, as a library does. The English of each text
- * is kept literal, so a text's parameters are inferred from its `{name}`
- * placeholders.
- */
+/** Declares a text set in English, as a library does (`TextDefiners.define_texts`). */
 export const { define_texts } = create_text_definers<never>();
 
 // params
@@ -213,8 +206,8 @@ export type TextParams<T extends TextValue> = T extends string
 	: { count: number } & Record<Exclude<TextPlaceholderNames<T>, 'count'>, TextParam>;
 
 /**
- * A text read in one locale: a function of nothing for a string with no
- * placeholders, of its parameters otherwise.
+ * A text as a function: of nothing for a string with no placeholders, of its
+ * parameters otherwise.
  */
 export type TextFn<T extends TextValue> = T extends string
 	? [PlaceholderNames<T>] extends [never]
@@ -237,26 +230,30 @@ export type PlainTextKey<S> = {
 		: never;
 }[TextKey<S>];
 
-/** A text set read in one locale — `t.members()`, `t.member_count({count})`. */
+/** A text set as functions, such as `t.members()` and `t.member_count({count})`. */
 export type Texts<S> = {
 	readonly [K in keyof TextSetEnglish<S>]: TextFn<TextSetEnglish<S>[K]>;
 };
 
 // formatting
 
-/** What a text is worded for. */
+/** The locale a text is formatted for. */
 export interface TextContext {
-	/** The locale a translation is read under, a key of a `TextDef` beside `en`. */
+	/**
+	 * The language to read, `en` or another key of a `TextDef`. A text without it reads as
+	 * English.
+	 */
 	readonly locale: string;
 	/**
-	 * The BCP 47 tag `Intl` reads for `locale`'s plurals and `{count}` digits;
-	 * `null` for a locale `Intl` has no data for, whose counts are all `other`
-	 * and ungrouped rather than another language's.
+	 * The BCP 47 tag `Intl` reads for the plurals and `{count}` digits of `locale`'s own
+	 * wordings. The English always uses `en`, whatever this is. Use `null` for a locale
+	 * `Intl` has no data for: its counts are then all `other` and ungrouped, where `Intl`
+	 * would format them as the runtime's default locale.
 	 */
 	readonly intl_tag: string | null;
 	/**
-	 * Rewrites each chosen wording before its values go in — a pseudo-locale,
-	 * say, to find text on screen nobody extracted.
+	 * Rewrites each chosen wording before its values go in, as a pseudo-locale does
+	 * to show which text on screen nobody extracted. A `{name}` it alters gets no value.
 	 */
 	readonly transform?: (text: string) => string;
 }
@@ -267,8 +264,8 @@ export const TEXT_CONTEXT_EN: TextContext = { locale: 'en', intl_tag: 'en' };
 const plural_rules_cache: Map<string, Intl.PluralRules> = new Map();
 
 /**
- * The plural category `count` takes under the `Intl` tag `intl_tag`, `other`
- * for none.
+ * The plural category of `count` under the `Intl` tag `intl_tag`, or `other` when that is
+ * `null`.
  */
 export const select_plural = (intl_tag: string | null, count: number): PluralCategory => {
 	if (intl_tag === null) return 'other';
@@ -283,9 +280,8 @@ export const select_plural = (intl_tag: string | null, count: number): PluralCat
 const number_formats: Map<string, Intl.NumberFormat> = new Map();
 
 /**
- * A count in the digits of the `Intl` tag `intl_tag` (`1,000`, `10.000`),
- * ungrouped for none. Only `count` is formatted this way: other number values
- * (a year, a position) read as written.
+ * A count in the digits of the `Intl` tag `intl_tag` (`1,000`, `10.000`), or
+ * ungrouped when that is `null`.
  */
 export const format_count = (intl_tag: string | null, count: number): string => {
 	if (intl_tag === null) return String(count);
@@ -302,7 +298,8 @@ const PLACEHOLDER_PATTERN = /\{(\w+)\}/g;
 /**
  * Substitutes each `{name}` in `text` with its value. A placeholder with no
  * value is left as written, so the bug shows on screen rather than breaking
- * the page; the types make one unreachable from typed callers.
+ * the page. A misspelled one in a translation ends up there, since the types
+ * take a text's parameters from its English alone.
  */
 export const interpolate = (
 	text: string,
@@ -318,11 +315,10 @@ export const interpolate = (
 /**
  * A text's wording for `context`: the locale's own when it has one, English
  * otherwise, with a plural form chosen by the rule of whichever language the
- * wording is in.
+ * wording is in. A plural given no numeric `count` takes `other`.
  *
- * @param def - the text
- * @param context - the locale, its `Intl` tag, and any transform
- * @param params - the placeholders' values, with `count` for a plural
+ * A numeric `count` is written in that language's digits. Other number values
+ * (a year, a position) are written as they are.
  */
 export const format_text = (
 	def: AnyTextDef,
@@ -354,8 +350,7 @@ export const format_text = (
  * A text set read in whatever locale `get_context` returns at each call, so a
  * text called inside a reactive scope follows a locale held in state.
  *
- * @param set - the text set
- * @param get_context - called on every call; English by default
+ * @param get_context - called each time a text is; English when omitted
  */
 export const create_texts = <S extends AnyTextSet>(
 	set: S,
@@ -380,13 +375,12 @@ const TEXT_SLOT_MARK = '\u0000';
  * Splits a text around values a component renders as markup of its own (a
  * link, a chip, code), which a text's string can't carry: calls `text` with
  * a marker in each slot's place, so the pieces come back in the order the
- * text's language puts them. A slot the text leaves out, or whose
- * marker it alters, is missing from the pieces; a slot it repeats comes back
- * each time.
+ * text's language puts them. A slot the text leaves out is missing from the
+ * pieces; a slot it repeats comes back each time. Pass any other value in a
+ * wrapper: `(p) => t.joined({...p, count})`.
  *
  * @param text - a text whose values are the slots
  * @param slots - the slot names, the text's value names
- * @returns the text between the slots, and each slot by name, in order
  */
 export const split_text = <T extends string>(
 	text: (params: Record<T, string>) => string,

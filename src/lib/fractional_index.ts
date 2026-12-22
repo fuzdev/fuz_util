@@ -1,53 +1,20 @@
 /**
- * Fractional indexing — generate ordered keys that admit insertion between
- * any two existing positions without rebalancing.
+ * Fractional indexing: string keys for an ordered list, where an insert takes a key between its
+ * neighbors' and leaves the others as they are.
  *
- * Used by `cell_item.position` to give parent → child membership a stable,
- * lex-sortable order. Two clients editing the same parent each compute keys
- * locally; the server applies them with `(parent_id, position)` as the
- * primary key. Concurrent inserts that hit the same key surface as a
- * `cell_item_position_taken` error; helper-side jitter (a small random
- * suffix on every generated key) keeps the collision probability negligible
- * at realistic UX concurrency.
+ * Keys are base62 fractions and sort by code unit. Compare them with `<`, or bytewise in a
+ * database (`COLLATE "C"` in Postgres): `localeCompare` and locale collations order them
+ * differently.
  *
- * Jitter is on by default and opts out per call via `{jitter: false}`, which
- * yields the bare deterministic mid-key. Turn it off for callers that must be
- * reproducible — seeders, fixtures, conformance tests — and leave it on for
- * anything where two clients can race the same `(prev, next)` view. The bare
- * keys are what the Rust twin `fuz_sys::fractional_index` computes, so
- * `{jitter: false}` output is comparable across the two languages.
+ * Two clients inserting at the same place at once can generate the same key. Jitter makes that
+ * rare without ruling it out, so a store that clients share needs a unique constraint on the list
+ * and the key. On a conflict, generate again from the current neighbors.
  *
- * **Alphabet**: base62 (`0`-`9`, `A`-`Z`, `a`-`z`). `'0'` is the least
- * digit; `'z'` the greatest. Keys are read as base62 fractions: lex order
- * over keys equals numeric order over fractions.
+ * No generated key ends in `'0'`. Nothing sorts between `x` and `x0`, so such a key could leave a
+ * gap that no key fits.
  *
- * **Invariants emitted by this generator**:
- * - No emitted key ends in `'0'`. Without this rule, `key + '0'` would
- *   lex-equal `key` for ordering purposes, losing the room-to-insert that
- *   the trailing-`'0'` extension would otherwise provide.
- * - Every emitted key is non-empty and matches `FRACTIONAL_INDEX_REGEX`.
- * - Every emitted key is `≤ FRACTIONAL_INDEX_LENGTH_MAX`. The cap is checked
- *   on both inputs and output: bounds within a few digits of the cap can
- *   push a generated key over it, and the generator throws in that case
- *   rather than emitting an oversized key the wire would reject. In
- *   realistic use keys stay far under 100 chars, so this never fires.
- *
- * **Wire vs. emitted invariants**: `FRACTIONAL_INDEX_REGEX` enforces the
- * alphabet + non-empty contract for any client-supplied position. The
- * no-trailing-`'0'` rule is stricter and lives only in this generator;
- * the wire admits the looser form so a future encoder can sit alongside
- * this one without a wire-schema bump.
- *
- * **MVP scope — unsupported bracket shapes**:
- * - Unbounded prepend below `'0…'`: a long sequence of front-inserts
- *   eventually requires a key lex-less than every `'0'`-only key.
- * - Brackets shaped `(a, a + '0…0')` for any non-empty zero tail: the
- *   no-trailing-`'0'` invariant means no valid key fits the gap.
- *
- * Both surface as explicit throws. Realistic UX bounds keep emitted
- * keys well under 100 chars after thousands of consecutive front- or
- * back-inserts; consumers that genuinely need the prepend extension
- * should request a negative-prefix scheme.
+ * The Rust `fuz_sys::fractional_index` generates the keys that `{jitter: false}` does here. A
+ * change to which key is picked, or to the length cap, has to land in both.
  *
  * @module
  */
@@ -58,25 +25,23 @@ export const FRACTIONAL_INDEX_ALPHABET =
 
 const ALPHABET_LEN = FRACTIONAL_INDEX_ALPHABET.length;
 const FIRST_DIGIT = FRACTIONAL_INDEX_ALPHABET[0]!; // '0'
-// Alphabet midpoint — `'V'` while the alphabet stays base62. Recomputed
-// from `ALPHABET_LEN` so the literal in tests/docs (`'V'`) is downstream
-// of the constant, not the other way around.
+/** The alphabet's middle digit, `'V'`. */
 const MID_DIGIT = FRACTIONAL_INDEX_ALPHABET[Math.floor(ALPHABET_LEN / 2)]!;
 
 /**
- * Wire-grammar regex for `cell_item.position`: at least one base62 digit.
- * The stricter no-trailing-`'0'` rule is an invariant of *this* generator,
- * not the wire. See module docstring §"Wire vs. emitted invariants".
+ * The grammar of a key: one or more base62 digits. It is looser than what the generators emit, so
+ * that keys from another encoder pass: it allows a trailing `'0'`, and it doesn't check the length
+ * (`FRACTIONAL_INDEX_LENGTH_MAX`).
  */
 export const FRACTIONAL_INDEX_REGEX = /^[0-9A-Za-z]+$/;
 
 /**
- * Soft length cap on positions, mirrored at the wire. Primarily DOS
- * protection; the algorithm has no inherent length limit but realistic
- * UX bounds keep emitted keys under 100 chars even after thousands of
- * consecutive front- or back-inserts. Inputs above this cap surface as
- * an explicit throw rather than producing oversized output the wire
- * would later reject.
+ * The most characters a bound or a generated key can have. The generators throw past it. The
+ * algorithm needs no limit: the cap bounds what a client can make a server store.
+ *
+ * A long-lived list can reach it, after about 6,000 inserts at one end, or about 400 that narrow
+ * one gap from both sides. To shorten a list's keys, replace them all with
+ * `fractional_indices_between(null, null, n)`.
  */
 export const FRACTIONAL_INDEX_LENGTH_MAX = 200;
 
@@ -111,20 +76,15 @@ const validate_bracket = (a: string | null, b: string | null): void => {
 	}
 };
 
-/** Random jitter suffix length when bracket admits one. ~62^3 keyspace per slot. */
+/**
+ * Random digits added to a key, before trailing `'0'`s are stripped. With three, two clients
+ * splitting the same gap have a 1 in 62^3 (238,328) chance of generating the same key.
+ */
 const JITTER_LEN = 3;
 
 /**
- * Generate a small random base62 suffix, stripped of trailing `'0'`s.
- *
- * Adding ~62^JITTER_LEN of randomness to every emitted key reduces the
- * probability of a unique-violation race from "deterministic" to
- * "negligible at realistic UX concurrency." Note: with probability
- * `1/62^JITTER_LEN ≈ 4.2e-6`, all sampled digits are `'0'` and the
- * stripped result is empty — the caller falls through to the bare
- * deterministic mid in that case, and two concurrent callers in the
- * empty-suffix branch will collide on the bare mid. The server's
- * `cell_item_position_taken` error catches that residual.
+ * Random digits with any trailing `'0'`s stripped, so that the key doesn't end in one. Empty when
+ * every digit drawn is `'0'`, which leaves the key without jitter.
  */
 const jitter_suffix = (random: () => number): string => {
 	let out = '';
@@ -142,52 +102,32 @@ const jitter_suffix = (random: () => number): string => {
 	return out.slice(0, end);
 };
 
-/**
- * Options for the key generators.
- */
 export interface FractionalIndexOptions {
 	/**
-	 * Append a random jitter suffix to each emitted key. Defaults to `true`.
-	 *
-	 * Leave it on wherever two clients can compute a key against the same
-	 * `(prev, next)` view — it widens the keyspace within the slot so the two
-	 * rarely land on the same string. Set `false` for reproducible output (the
-	 * bare deterministic mid), which is what seeders, fixtures, and the
-	 * cross-language conformance suite want; the Rust twin
-	 * `fuz_sys::fractional_index` emits exactly these keys.
+	 * Whether to add random digits to each key, so that clients inserting at the same place rarely
+	 * generate the same one. Set it to `false` for reproducible keys, as in a seeder or a fixture.
+	 * @default true
 	 */
 	jitter?: boolean;
 
 	/**
-	 * Source of randomness for the jitter suffix. Defaults to `Math.random`.
-	 *
-	 * Inject a seeded source to make jittered output reproducible while keeping
-	 * the suffix present. Must honor the standard `[0, 1)` contract;
-	 * `jitter_suffix` clamps defensively anyway. Ignored when `jitter` is
-	 * `false`.
+	 * The source of the jitter, which returns a number in `[0, 1)`. A seeded one makes keys that
+	 * have jitter and are reproducible.
+	 * @default Math.random
 	 */
 	random?: () => number;
 }
 
 /**
- * Returns a key strictly between `a` and `b` in lex order.
+ * A key that sorts strictly between `a` and `b`, with jitter unless `options.jitter` is `false`.
  *
- * Either bound may be `null` (open). Throws when the bracket is invalid
- * (`a >= b` lex-wise) or when the gap is structurally too tight to fit
- * a key under the no-trailing-`'0'` invariant (only happens with bounds
- * shaped `(a, a + '0…0')`; the helper itself never produces those).
+ * A `null` bound is open: `(last, null)` appends, `(null, first)` prepends, and `(null, null)` is
+ * for an empty list. For several keys at once use `fractional_indices_between`. Repeated calls
+ * with the same bounds return unordered keys, or the same key each time when `jitter` is `false`.
  *
- * Emits a deterministic mid-key, then appends a random jitter suffix unless
- * `{jitter: false}`. The deterministic mid is what guarantees lex order; the
- * jitter widens the keyspace within the slot to defend against
- * concurrent-insert collisions on the same `(prev, next)` view. It is
- * best-effort collision avoidance, not a security primitive — the server's
- * `cell_item_position_taken` error is the load-bearing safety net.
- *
- * @throws Error if the bracket is invalid (`a >= b`), a bound breaks the
- * alphabet or exceeds the length cap, the gap is structurally too tight
- * (shaped `(a, a + '0…0')`), or the bounds are so long the generated key
- * would itself exceed the length cap.
+ * @throws Error if a bound isn't a key or is over `FRACTIONAL_INDEX_LENGTH_MAX`, if `a >= b`, if
+ * the generated key would be over that cap, or if no key fits. That happens only below a `b`
+ * ending in `'0'`, as in `('a', 'a0')`, which no key made here does.
  */
 export const fractional_index_between = (
 	a: string | null,
@@ -200,7 +140,7 @@ export const fractional_index_between = (
 	const suffix = jitter ? jitter_suffix(random) : '';
 	const result = suffix === '' ? base : base + suffix;
 	// Enforce the cap on output, not just inputs: bounds within a few digits
-	// of the cap can push a generated key one tier (plus jitter) over it.
+	// of the cap can push a generated key one digit (plus jitter) over it.
 	// Fail fast here with a clear cause rather than emitting a key the wire —
 	// or the next call's input validation — would later reject opaquely.
 	if (result.length > FRACTIONAL_INDEX_LENGTH_MAX) {
@@ -214,24 +154,14 @@ export const fractional_index_between = (
 };
 
 /**
- * Generate `n` strictly-ordered keys between `a` and `b`.
+ * `n` keys in increasing order, all strictly between `a` and `b`. They are made by recursive
+ * bisection and aren't evenly spaced.
  *
- * Used for batch inserts (paste, bulk-import) so positions don't all
- * collapse onto a single deterministic mid-point. Output is monotonically
- * increasing; equal spacing is not guaranteed (clumping under the same
- * mid is acceptable and rare in practice).
+ * Bisection keeps them much shorter than appending one at a time with
+ * `fractional_index_between`.
  *
- * Implemented by recursive bisection: pick the deterministic mid of
- * `(a, b)`, generate `floor(n/2)` keys in `(a, mid)`, the mid itself,
- * and the rest in `(mid, b)`. Each emitted key carries its own jitter.
- *
- * Atomic on failure: if the bracket is structurally too tight at any
- * recursion depth, the whole call throws and no partial array is
- * returned. (Sub-brackets generated by `mid_between` never have the
- * tight shape, so this only fires when the *initial* bracket is tight.)
- *
- * @throws Error if `n` is negative or non-integer, or if the initial bracket
- * is invalid (per `fractional_index_between`) or structurally too tight.
+ * @throws Error if `n` is negative or not an integer, and wherever `fractional_index_between`
+ * does. With an `n` of 0 the bounds are still checked, but not whether a key fits between them.
  */
 export const fractional_indices_between = (
 	a: string | null,
@@ -274,15 +204,8 @@ const emit_n = (
 };
 
 /**
- * Deterministic midpoint between `a` and `b`, no jitter.
- *
- * - `(null, null)` → `'V'` (alphabet midpoint).
- * - `(a, null)` → a non-trailing-`'0'` key strictly greater than `a`,
- *   via single-step bump (see `larger_than`).
- * - `(null, b)` → a non-trailing-`'0'` key strictly less than `b`, via
- *   single-step decrement (see `smaller_than`).
- * - `(a, b)` → walk shared prefix; pick a digit strictly between in the
- *   first divergent position, or extend.
+ * The key before jitter. Often it isn't a midpoint but a single step from a bound, as when the
+ * other side is open.
  */
 const mid_between = (a: string | null, b: string | null): string => {
 	if (a === null && b === null) return MID_DIGIT;
@@ -292,26 +215,11 @@ const mid_between = (a: string | null, b: string | null): string => {
 };
 
 /**
- * A non-trailing-`'0'` key strictly less than `b`, modifying only
- * positions `≥ start_j`. Returns `null` when `b[start_j..]` is all
- * `'0'`s — the gap is structurally too tight under the no-trailing-`'0'`
- * invariant, and the caller surfaces an error appropriate to its context.
+ * A key that sorts below `b` and keeps its first `start_j` digits, or `null` when every digit
+ * after those is `'0'` and none fits.
  *
- * Walks `b` from `start_j` for the first `b[j] > '0'`:
- * - `digit_index(b[j]) > 1` → decrement `b[j]` and truncate the rest.
- *   Not the largest representable key < `b` — keys like
- *   `b[0..j-1] + (b[j]-1) + 'z…z'` are also lex-less and longer — but
- *   a compact representative that leaves room for further prepends.
- * - `digit_index(b[j]) === 1` → replace with `'0'` and append `'V'`,
- *   keeping the no-trailing-`'0'` invariant.
- *
- * Decrementing (rather than halving) gives one step per alphabet digit —
- * symmetric to `larger_than`, tens of inserts per length tier instead
- * of log₂(62) ≈ 6 (exact count depends on the leading non-`'0'` digit
- * of the bound; up to 61 in the worst case). The "leave room in the
- * middle" semantics of halving is unused for sequential prepend (each
- * call sees only the new bound, never inserts back into the gap it
- * just stepped over).
+ * Takes one off the first of those that isn't `'0'` and drops the rest. Stepping by one rather than
+ * halving gets about 31 prepends out of each added digit, where halving would get about 5.
  */
 const step_below = (b: string, start_j: number): string | null => {
 	let j = start_j;
@@ -325,13 +233,6 @@ const step_below = (b: string, start_j: number): string | null => {
 	return b.slice(0, j) + FIRST_DIGIT + MID_DIGIT;
 };
 
-/**
- * A non-trailing-`'0'` key strictly less than `b`, via single-step
- * decrement of `b`'s leading non-`'0'` digit (see `step_below`).
- *
- * If `b` is all `'0'`s (or empty), the gap below `b` is too tight for
- * the MVP — throws to surface the unbounded-prepend bound to callers.
- */
 const smaller_than = (b: string): string => {
 	const result = step_below(b, 0);
 	if (result === null) {
@@ -343,29 +244,11 @@ const smaller_than = (b: string): string => {
 };
 
 /**
- * A compact non-trailing-`'0'` key strictly greater than `a`.
+ * A key that sorts above `a`, which can be empty.
  *
- * Not the *smallest* such key — `a + '1'` (e.g. `'V1' > 'V'`) is lex-less
- * than the single-step bump this returns (`'W'`). The single-step bump is
- * chosen for its compactness and length symmetry with `step_below`, not
- * minimality.
- *
- * Walks `a` left-to-right looking for the first non-`'z'` to increment,
- * truncating everything after — the result keeps the bumped prefix and
- * discards `a`'s tail (including any prior jitter). Symmetric to
- * `smaller_than`, which already truncates `b`'s tail at its step point
- * (the first non-`'0'` digit `step_below` walks to). Without this truncation, append-only sequences would compound
- * each call's jitter into the next bound and grow keys linearly with
- * insert count.
- *
- * If `a` is all `'z'`s, extends with the mid digit so the result lives
- * strictly between `a` and the open upper bound.
- *
- * Correctness: result > a because at the bumped position the digit is
- * one greater and earlier positions are unchanged. When called from
- * `strict_between`'s gap-1 branch, result < b is guaranteed by the
- * outer prefix (b's divergent digit is one greater than a's), so
- * truncating the tail can't violate the upper bound.
+ * Adds one to the first digit below `'z'` and drops the rest, so the result isn't the smallest
+ * such key: `'V'` gives `'W'`, though `'V1'` also sorts above it. Keeping the rest would carry each
+ * call's jitter into the next, and every append would make the key longer.
  */
 const larger_than = (a: string): string => {
 	for (let i = 0; i < a.length; i++) {
@@ -377,15 +260,7 @@ const larger_than = (a: string): string => {
 	return a + MID_DIGIT;
 };
 
-/**
- * Deterministic key strictly between `a` and `b` (precondition: `a < b`,
- * both non-empty).
- *
- * Walks the shared prefix. At the first divergent position (or past
- * `a`'s end when `a` is a strict prefix of `b`), picks a digit in the
- * gap; if the gap admits no single-digit key, extends with `larger_than`
- * (to drag past `a`) or `smaller_than`-style extension (to drag below `b`).
- */
+/** Assumes that `a < b`. */
 const strict_between = (a: string, b: string): string => {
 	let i = 0;
 	while (i < a.length && i < b.length && a[i] === b[i]) i++;
@@ -408,19 +283,8 @@ const strict_between = (a: string, b: string): string => {
 };
 
 /**
- * `a` is a strict prefix of `b` (with `i = a.length`). Returns
- * `step_below(b, i)` — a key `a < k < b`.
- *
- * Correctness:
- * - `result < b`: `step_below` modifies position `j ≥ i` with a smaller
- *   digit, so the result diverges from `b` at `j`.
- * - `result > a`: both `step_below` branches return `b.slice(0, j)`
- *   followed by a non-empty tail. Since `j ≥ i = a.length` and `b`
- *   shares `a` as a prefix at position `i`, the result starts with `a`
- *   and is strictly longer — a strict extension is lex-greater.
- *
- * If `b` is `a + '0'^k` for some `k ≥ 1`, the gap is structurally too
- * tight — surfaces as an explicit error.
+ * For a `b` that starts with `a`, with `i` as `a.length`. The result keeps `a` as a proper
+ * prefix, so it sorts above it.
  */
 const between_prefix_and_extension = (a: string, b: string, i: number): string => {
 	const result = step_below(b, i);
