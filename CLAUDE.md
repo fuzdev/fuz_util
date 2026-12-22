@@ -195,7 +195,7 @@ See `docs/benchmark.md` for full documentation.
 - `svelte_preprocess_helpers.ts` - shared helpers for Svelte preprocessors (AST
   utilities, import management, string escaping). Uses `import type` from
   `svelte/compiler` for types only — no runtime Svelte dependency. Used by
-  `svelte_preprocess_mdz` (fuz_ui) and `svelte_preprocess_fuz_code` (fuz_code).
+  `svelte_preprocess_mdz` (mdz) and `svelte_preprocess_fuz_code` (fuz_code).
 
 ### Other
 

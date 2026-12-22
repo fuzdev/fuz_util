@@ -1,55 +1,58 @@
+/**
+ * Reads and builds paths as text, never touching the filesystem.
+ *
+ * Each `posix_*` function reads paths as its namesake on `posix` from `node:path` does, without
+ * importing it, so it loads where `node:path` doesn't, a browser among them.
+ *
+ * @module
+ */
+
 import type { Flavored } from '@fuzdev/fuz_schema/schema.ts';
 
-/**
- * An absolute path on the filesystem. Named "id" to be consistent with Rollup.
- */
+/** An absolute path on the filesystem. Named "id" to be consistent with Rollup. */
 export type PathId = Flavored<string, 'PathId'>;
 
-/**
- * Basic information about a filesystem path.
- */
 export interface PathInfo {
 	id: PathId;
 	is_directory: boolean;
 }
 
-/**
- * A resolved path with both the original path string and its absolute id.
- */
 export interface ResolvedPath extends PathInfo {
+	/** The path that `id` was resolved from. */
 	path: string;
 }
 
-/**
- * A filter function for paths, can distinguish between files and directories.
- */
+/** Returns whether to keep a path. */
 export type PathFilter = (path: string, is_directory: boolean) => boolean;
 
-/**
- * A filter function for file paths only.
- */
+/** Returns whether to keep a file, the `PathFilter` for paths known not to be directories. */
 export type FileFilter = (path: string) => boolean;
 
 /**
- * Converts a URL to a file path string, or returns the string as-is.
+ * The decoded path of a `URL`. A string is returned as given, even when it's the text of a
+ * `file:` URL.
+ *
+ * @throws URIError if the URL's path has a malformed percent escape
  */
 export const to_file_path = (path_or_url: string | URL): string =>
 	typeof path_or_url === 'string' ? path_or_url : decodeURIComponent(path_or_url.pathname);
 
-// what a `file:` URL's path keeps as written, as `pathToFileURL` keeps it; anything else is
-// percent-encoded as UTF-8, a lone surrogate as U+FFFD, as `TextEncoder` encodes it
+/**
+ * The characters `to_file_url` keeps as written, the ones `pathToFileURL` keeps. Any other is
+ * percent-encoded as UTF-8, a lone surrogate as U+FFFD, as `TextEncoder` encodes it.
+ */
 const FILE_URL_KEPT_MATCHER = /^[!$&'()*+,\-./0-9:;=@A-Z_a-z]$/;
 
 const text_encoder = new TextEncoder();
 
 /**
- * The `file:` URL of the absolute path `path`, resolved as `posix_resolve` resolves it,
- * a trailing slash kept, as `pathToFileURL(path).href` from `node:url` writes it on POSIX:
- * a character that's URL syntax (`%`, `#`, `?`), not printable ASCII, or outside the set
- * `pathToFileURL` keeps is percent-encoded, so the URL names exactly the path.
- * `to_file_path(new URL(url))` reads the resolved path back (`to_file_path` returns a string
- * as given, so the URL string goes through `new URL` first).
- * @throws `TypeError` - when `path` isn't absolute, which `pathToFileURL` would read against
+ * The `file:` URL of an absolute path, as `pathToFileURL(path).href` from `node:url` writes it
+ * on POSIX. The path is normalized first, and keeps a trailing slash.
+ *
+ * To read the path back, use `to_file_path(new URL(url))`. `to_file_path` returns a string as
+ * given, so it needs the `URL`.
+ *
+ * @throws TypeError if `path` isn't absolute, where `pathToFileURL` would resolve it against
  * the working directory
  */
 export const to_file_url = (path: string): string => {
@@ -70,13 +73,14 @@ export const to_file_url = (path: string): string => {
 };
 
 /**
- * `path` with `.` segments and repeated slashes dropped and each `..` cancelling the segment
- * before it, as `posix.normalize` from `node:path`: an absolute path never climbs above `/`,
- * a relative one keeps the `..` segments it can't cancel, a trailing slash is kept,
- * and an empty result is `.` (`./` with a trailing slash).
- * The `posix_*` functions read paths as text and import nothing, so they load where `node:path`
- * doesn't, a browser among them. They never touch the filesystem: a `..` cancels the segment
- * before it whatever that segment names, a symlink included.
+ * `path` with `.` segments and repeated slashes dropped, and each `..` cancelling the segment
+ * before it, as `posix.normalize` from `node:path`.
+ *
+ * An absolute path never climbs above `/`, and a relative one keeps the `..` segments it can't
+ * cancel. A trailing slash is kept. An empty result is `.`, or `./` with a trailing slash.
+ *
+ * A `..` cancels the segment before it even when that segment is a symlink, so the result can
+ * name a different file than `path` does.
  */
 export const posix_normalize = (path: string): string => {
 	if (path === '') return '.';
@@ -106,8 +110,8 @@ export const posix_join = (...parts: ReadonlyArray<string>): string => {
 /**
  * `path` against the absolute directory `base`, normalized and without a trailing slash,
  * as `posix.resolve(base, path)` from `node:path`: an absolute `path` stands alone.
- * Unlike `posix.resolve`, it takes exactly two paths and never reads the working directory.
- * @throws `TypeError` - when `base` isn't absolute, which `posix.resolve` would read against
+ *
+ * @throws TypeError if `base` isn't absolute, where `posix.resolve` would resolve it against
  * the working directory
  */
 export const posix_resolve = (base: string, path: string): string => {
@@ -118,7 +122,7 @@ export const posix_resolve = (base: string, path: string): string => {
 
 /**
  * The directory part of `path`, trailing slashes ignored, as `posix.dirname` from `node:path`:
- * `/` for a path just beneath the root, `.` for a relative path of one segment.
+ * `/` for `/a`, and `.` for `a`.
  */
 export const posix_dirname = (path: string): string => {
 	if (path === '') return '.';
@@ -142,18 +146,18 @@ export const posix_dirname = (path: string): string => {
 
 /**
  * The last segment of `path`, trailing slashes ignored, as `posix.basename(path, suffix)`
- * from `node:path`, `''` for `/` or an empty path.
- * A non-empty `suffix` no longer than `path` is dropped from the segment's end when the segment
- * ends with it and isn't equal to it. `posix.basename`'s other readings are kept too:
- * a `suffix` equal to the whole `path` gives `''`, a `suffix` that matches the end of the
- * segment and reaches past its start keeps `path`'s trailing slashes (`('/ab/', 'xab')` gives
- * `ab/`), and a `path` of only slashes comes back whole.
- * @param suffix - an extension or other ending to drop, like `.ts`
+ * from `node:path`. Without a `suffix`, it's `''` for `/` and for an empty path.
+ *
+ * @param suffix - an ending to drop, like `.ts`. A segment equal to it is kept, as in `/a/.ts`,
+ * unless it's the whole of `path`.
  */
 export const posix_basename = (path: string, suffix?: string): string => {
 	let start = 0;
 	let end = -1;
 	if (suffix !== undefined && suffix.length > 0 && suffix.length <= path.length) {
+		// Some odd results here are `posix.basename`'s own. A `suffix` equal to the whole `path`
+		// gives `''`. One that matches the segment's end and reaches past its start keeps the
+		// trailing slashes: `('/ab/', 'xab')` gives `ab/`. A `path` of only slashes comes back whole.
 		if (suffix === path) return '';
 		// the index in `suffix` still to match, from its end, or -1 once it's matched or failed
 		let suffix_index = suffix.length - 1;
@@ -206,9 +210,10 @@ export const posix_extname = (path: string): string => {
 
 /**
  * The path from the absolute directory `from` to the absolute `to`, as `posix.relative`
- * from `node:path`: `''` when they name the same path, `..` segments up to their common ancestor
- * otherwise.
- * @throws `TypeError` - when either isn't absolute, which `posix.relative` would read against
+ * from `node:path`: `''` when they name the same path, and otherwise a `..` for each segment of
+ * `from` below their common ancestor, then the rest of `to`.
+ *
+ * @throws TypeError if either isn't absolute, where `posix.relative` would resolve it against
  * the working directory
  */
 export const posix_relative = (from: string, to: string): string => {
@@ -228,11 +233,15 @@ export const posix_relative = (from: string, to: string): string => {
 	return [...from_parts.slice(common).map(() => '..'), ...to_parts.slice(common)].join('/');
 };
 
-// the segments of a resolved absolute path, none for `/`
+/** The segments of a resolved absolute path, none for `/`. */
 const to_resolved_segments = (resolved: string): Array<string> =>
 	resolved === '/' ? [] : resolved.slice(1).split('/');
 
 /**
+ * Each ancestor of `path` below the root, outermost first, and then `path` itself. An absolute
+ * path gives absolute ones, and a path with no segments gives none. `.` and `..` segments are
+ * dropped, not resolved, so `a/../b` gives `a` and `a/b`.
+ *
  * @example
  * ```ts
  * parse_path_parts('./foo/bar/baz.ts') // => ['foo', 'foo/bar', 'foo/bar/baz.ts']
@@ -251,7 +260,9 @@ export const parse_path_parts = (path: string): Array<string> => {
 };
 
 /**
- * Gets the individual parts of a path, ignoring dots and separators.
+ * The names in `path`, in order. `.` and `..` segments are dropped, not resolved, so `a/../b`
+ * gives `a` and `b`.
+ *
  * @example
  * ```ts
  * parse_path_segments('/foo/bar/baz.ts') // => ['foo', 'bar', 'baz.ts']
@@ -260,25 +271,27 @@ export const parse_path_parts = (path: string): Array<string> => {
 export const parse_path_segments = (path: string): Array<string> =>
 	path.split('/').filter((s) => s && s !== '.' && s !== '..');
 
-/**
- * A piece of a parsed path, either a path segment or separator.
- */
+/** One segment of a path, or the separator before one. */
 export type PathPiece =
 	| {
 			type: 'piece';
+			/** The absolute path up to and including this segment. */
 			path: PathId;
 			name: string;
 	  }
 	| {
 			type: 'separator';
+			/** The absolute path of the directory that this separator follows, `/` for the first. */
 			path: PathId;
 	  };
 
 /**
- * Treats all paths as absolute, so the first piece is always a `'/'` with type `'separator'`.
- * @todo maybe rethink this API, it's a bit weird, but fits the usage in `ui/Breadcrumbs.svelte`
+ * The segments of a path with a separator before each, as a breadcrumb shows them. A relative
+ * path is read as absolute, so the first piece is the separator `/`. A path with no segments,
+ * such as `/`, gives an empty array. `.` and `..` segments are dropped, not resolved.
  */
 export const parse_path_pieces = (raw_path: string): Array<PathPiece> => {
+	// TODO maybe rethink this API, it's a bit weird, but fits its usage for breadcrumbs
 	const pieces: Array<PathPiece> = [];
 	const path_segments = parse_path_segments(raw_path);
 	if (path_segments.length) {
@@ -297,14 +310,10 @@ export const parse_path_pieces = (raw_path: string): Array<PathPiece> => {
 };
 
 /**
- * Checks if a filename matches any exclusion pattern.
+ * Whether `filename` matches any pattern of `exclude`. A missing or empty `filename` matches none.
  *
- * Returns `false` when `filename` is `undefined`, empty string, or `exclude` is empty.
- * String patterns use substring matching. RegExp patterns use `.test()`.
- *
- * @param filename - the file path to check, or `undefined` for virtual files
- * @param exclude - array of string or RegExp exclusion patterns
- * @returns `true` if the file should be excluded from processing
+ * @param exclude - a string matches as a substring, and a `RegExp` by its `test`. One with the
+ * `g` or `y` flag keeps its position between calls, so it can miss a path it matched before.
  */
 export const should_exclude_path = (
 	filename: string | undefined,
@@ -317,8 +326,11 @@ export const should_exclude_path = (
 };
 
 /**
- * Converts a string into a URL-compatible slug.
- * @param map_special_characters - if `true`, characters like `ñ` are converted to their ASCII equivalents, runs around 5x faster when disabled
+ * Converts text to a lowercase slug for a URL: words of ASCII letters, digits, and `_`, joined
+ * by `-`. Other characters are removed, so `'привет'` gives `''`.
+ *
+ * @param map_special_characters - whether to convert accented Latin letters like `ñ` to ASCII
+ * ones instead of removing them. Some, such as `ł`, aren't covered. `false` is faster.
  */
 export const slugify = (str: string, map_special_characters = true): string => {
 	let s = str.toLowerCase();
@@ -335,15 +347,15 @@ export const slugify = (str: string, map_special_characters = true): string => {
 };
 
 /**
+ * The characters `slugify` converts, each to the one at the same index of `special_char_to`, so
+ * the two strings must stay the same length. Keep them lowercase, since `slugify` lowercases its
+ * input first.
+ *
  * @see https://stackoverflow.com/questions/1053902/how-to-convert-a-title-to-a-url-slug-in-jquery/5782563#5782563
  */
 const special_char_from = 'áäâàãåÆþčçćďđéěëèêẽĕȇğíìîïıňñóöòôõøðřŕšşßťúůüùûýÿž';
 const special_char_to = 'aaaaaaabcccddeeeeeeeegiiiiinnooooooorrssstuuuuuyyz';
 let special_char_mappers: Array<(s: string) => string> | undefined;
-/**
- * Lazily constructs `special_char_mappers` which
- * converts special characters to their ASCII equivalents.
- */
 const get_special_char_mappers = (): Array<(s: string) => string> => {
 	if (special_char_mappers) return special_char_mappers;
 	special_char_mappers = [];

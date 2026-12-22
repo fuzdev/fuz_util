@@ -22,61 +22,44 @@ declare module '@fuzdev/fuz_schema/meta.ts' {
 	}
 }
 
-/**
- * CLI arguments container.
- * Positional arguments stored in `_`, named flags/options as string keys.
- * Produced by `argv_parse` or external parsers (mri, minimist, etc.).
- */
+/** Parsed CLI arguments: positionals in `_`, and each flag under its name without `-` or `--`. */
 export interface Args {
 	_?: Array<string>;
 	[key: string]: ArgValue;
 }
 
-/**
- * Parsed CLI arguments with guaranteed positionals array.
- * Returned by `argv_parse` which always initializes `_`.
- */
 export interface ParsedArgs extends Args {
 	_: Array<string>;
 }
 
-/**
- * Value types supported in CLI arguments.
- */
 export type ArgValue = string | number | boolean | undefined | Array<string | number | boolean>;
 
-/**
- * Schema description for help text generation.
- * Not used by `args_parse`/`args_serialize` directly - provided for consumers
- * building CLI help output.
- */
+/** What a help listing shows of one arg. Nothing in this module reads it. */
 export interface ArgSchema {
 	type: string;
 	default: ArgValue;
 	description: string;
 }
 
-/**
- * Result of alias extraction from a schema.
- * Includes canonical keys for downstream conflict detection.
- */
 export interface ArgsAliasesResult {
-	aliases: Map<string, string>; // alias → canonical
-	canonical_keys: Set<string>; // all canonical key names
+	/** Each alias, mapped to the key of the entry it stands for. */
+	aliases: Map<string, string>;
+	/** The keys of the schema's entries, with or without aliases. */
+	canonical_keys: Set<string>;
 }
 
-// Internal cache entry structure
 interface SchemaCacheEntry {
-	aliases: Map<string, string>; // alias → canonical
-	canonical_keys: Set<string>; // all canonical key names
-	boolean_keys: Set<string>; // keys with boolean type (for no- sync)
-	conflict_issues: Array<SchemaIssue> | null; // null if schema is valid
+	/** Each alias, mapped to the key of the entry it stands for. */
+	aliases: Map<string, string>;
+	canonical_keys: Set<string>;
+	/** The keys whose entry is a boolean under its wrappers, the only ones the `no-` sync touches. */
+	boolean_keys: Set<string>;
+	/** `null` when no aliases conflict. */
+	conflict_issues: Array<SchemaIssue> | null;
 }
 
-// WeakMap cache for schema analysis - avoids redundant reflection
 const schema_cache: WeakMap<AnySchema, SchemaCacheEntry> = new WeakMap();
 
-// Internal: Schema analysis result
 interface SchemaAnalysisResult {
 	aliases: Map<string, string>;
 	canonical_keys: Set<string>;
@@ -89,7 +72,7 @@ interface SchemaAnalysisResult {
 	}>;
 }
 
-// Internal: Analyze schema for aliases, canonical keys, boolean keys, and conflicts
+/** Reads a schema's entries. One that isn't an object under its wrappers gives empty results. */
 const analyze_schema = (schema: AnySchema): SchemaAnalysisResult => {
 	const aliases: Map<string, string> = new Map();
 	const canonical_keys: Set<string> = new Set();
@@ -142,7 +125,7 @@ const analyze_schema = (schema: AnySchema): SchemaAnalysisResult => {
 	return { aliases, canonical_keys, boolean_keys, errors };
 };
 
-// Internal: Convert analysis errors to schema issues, the shape `parse` reports
+/** The conflicts as schema issues, the shape `parse` reports. */
 const to_conflict_issues = (errors: SchemaAnalysisResult['errors']): Array<SchemaIssue> =>
 	errors.map((err) => ({
 		kind: err.type,
@@ -157,7 +140,6 @@ const to_conflict_issues = (errors: SchemaAnalysisResult['errors']): Array<Schem
 				: `Alias '${err.alias}' is used by both '${err.canonical}' and '${err.conflict_with}'`
 	}));
 
-// Internal: Get or create cache entry for schema
 const get_schema_cache = (schema: AnySchema): SchemaCacheEntry => {
 	let entry = schema_cache.get(schema);
 	if (!entry) {
@@ -174,20 +156,12 @@ const get_schema_cache = (schema: AnySchema): SchemaCacheEntry => {
 };
 
 /**
- * Validates a fuz_schema schema for CLI arg usage.
+ * Checks the aliases of an args schema: each must be unique, and none may be the key of an entry.
+ * Nothing else is checked, so a schema that isn't an object passes.
  *
- * Checks for:
- * - Alias conflicts with canonical keys
- * - Duplicate aliases across different keys
- *
- * Each conflict is a `SchemaIssue` whose `kind` is `'alias_canonical_conflict'`
- * or `'duplicate_alias'`, whose `path` is the alias, and whose `message` says
- * what it conflicts with.
- *
- * Results are cached per schema (WeakMap). Safe to call multiple times.
- *
- * @param schema - object schema with optional `aliases` metadata on its entries
- * @returns `ok`, or not `ok` with the conflicts as `issues`, the same array on every call
+ * @returns `ok`, or the conflicts as `issues`, the same array on every call. Each has the `kind`
+ * `'alias_canonical_conflict'` or `'duplicate_alias'`, a `path` that holds the alias, and a
+ * `message` that says what it conflicts with.
  */
 export const args_validate_schema = (
 	schema: AnySchema
@@ -200,36 +174,31 @@ export const args_validate_schema = (
 };
 
 /**
- * Validates parsed CLI args against a fuz_schema schema.
+ * Validates parsed CLI args against an object schema, with each alias replaced by the key of its
+ * entry. A schema with conflicting aliases fails every parse, with the issues of
+ * `args_validate_schema`.
  *
- * Handles CLI-specific concerns before validation:
- * 1. Validates schema (cached) - returns its conflict issues if aliases conflict
- * 2. Expands aliases defined with `meta(entry, {aliases: ['v']})`
- * 3. Strips alias keys (required for `object` schemas, which refuse unknown keys)
- * 4. Validates with `parse`
- * 5. After validation, syncs `no-` prefixed boolean flags with their base keys
+ * An `object` schema must have an entry for `_`, since `argv_parse` always sets it. Give an
+ * array entry its default with `with_default_fn`, as in the example: every parse that falls
+ * back to a `with_default` gets the same array.
  *
- * A boolean `x` and `no-x` given both ways, as by `-C --color` with `C` an alias of
- * `no-color`, resolve to the side whose key comes later in `unparsed_args` (`argv_parse` orders
- * keys by their last appearance in argv, so the side given last), and the other is set to its
- * negation. An alias given with its canonical key gives way to it, and of two aliases of one key
- * the earlier key wins; a key that gives way counts for neither value nor order, so
- * `--color -C -c` with `c` an alias of `color` resolves to `no-color`. Only a `no-x` pair
- * resolves by order.
+ * An alias gives way when its entry's own key is given too. Of two aliases for one entry, the
+ * earlier key in `unparsed_args` wins.
  *
- * Every arg key is an own key of what `schema` parses, `__proto__`, `constructor`, and
- * `toString` included, so an `object` schema refuses them as unknown keys, and an entry
- * named like an `Object.prototype` member reads as absent when it isn't given.
+ * When the schema has both `x` and `no-x` as booleans with defaults, they are kept opposite. If
+ * one is given, it decides. If both are, as by `-C --color` with `C` an alias of `no-color`, the
+ * later key in `unparsed_args` does, and `argv_parse` puts the flag given last there. If neither
+ * is given, `x` keeps its default and `no-x` becomes the opposite.
  *
- * Schema analysis is cached per schema (WeakMap) for performance.
- *
- * No array of the output is one of `unparsed_args`: those are copied. A `with_default`
- * value is the same object on every parse: give an array or object entry its
- * default with `with_default_fn`, as `_: s.with_default_fn(s.array(s.string), () => [])`.
- *
- * @param unparsed_args - args object from CLI parser (mri, minimist, etc.)
- * @param schema - object schema with optional `aliases` metadata on its entries
- * @returns `SchemaResult` with expanded/synced `value` on success
+ * @example
+ * ```ts
+ * const schema = s.object({
+ *   _: s.with_default_fn(s.array(s.string), () => []),
+ *   verbose: meta(s.with_default(s.boolean, false), {aliases: ['v']})
+ * });
+ * args_parse(argv_parse(['build', '-v']), schema);
+ * // => {ok: true, value: {_: ['build'], verbose: true}}
+ * ```
  */
 export const args_parse = <TOutput extends Record<string, ArgValue> = Args>(
 	unparsed_args: Args,
@@ -295,19 +264,20 @@ export const args_parse = <TOutput extends Record<string, ArgValue> = Args>(
 };
 
 /**
- * Serializes Args to CLI string array for subprocess forwarding.
+ * Turns args back into an argv array, such as for passing on to a subprocess.
  *
- * Handles CLI conventions:
- * - Positionals first, then flags
- * - Single-char keys get single dash, multi-char get double dash
- * - Boolean `true` becomes bare flag, `false` is skipped
- * - `undefined` values are skipped
- * - A `no-x` and `x` both truthy keep only the later key, the one `args_parse` and `argv_parse` let win
- * - When schema provided, extracts aliases and prefers shortest form
+ * - The positionals come first, so that a bare flag doesn't take one as its value.
+ * - `true` becomes a bare flag, and an array repeats its flag for each item.
+ * - `false` and `undefined` are left out. A `false` is lost when the reader defaults the flag to
+ *   `true`, since it isn't written as `--no-x`.
+ * - Of an `x` and a `no-x` that are both truthy, only the later key is written, as `args_parse`
+ *   resolves two booleans.
  *
- * Schema analysis is cached per schema (WeakMap) for performance.
+ * A value or a positional that starts with `-`, such as a negative number, is written as is, so
+ * `argv_parse` doesn't read it back as what it was.
  *
- * @param schema - optional object schema whose `aliases` metadata gives the short forms
+ * @param schema - an args schema. With one, each flag is written under the shortest of its key
+ * and its aliases.
  */
 export const args_serialize = (args: Args, schema?: AnySchema): Array<string> => {
 	const result: Array<string> = [];
@@ -353,7 +323,7 @@ export const args_serialize = (args: Args, schema?: AnySchema): Array<string> =>
 		if (key === '_') {
 			positionals = value ? (value as Array<string | number | boolean>).map((v) => v + '') : [];
 		} else {
-			// a `no-x` and `x` given both ways keep the later one, as parsing the output would
+			// a `no-x` and `x` given both ways keep the later one, as `args_parse` resolves two booleans
 			if (key.startsWith('no-') ? loses_to(key, key.substring(3)) : loses_to(key, 'no-' + key)) {
 				continue;
 			}
@@ -374,14 +344,9 @@ export const args_serialize = (args: Args, schema?: AnySchema): Array<string> =>
 };
 
 /**
- * Extracts alias mappings and canonical keys from a schema's metadata.
- *
- * Useful for consumers building custom tooling (help generators, conflict detection, etc.).
- * Results are cached per schema (WeakMap).
- *
- * Note: Returns copies of the cached data to prevent mutation of internal cache.
- *
- * @param schema - object schema with optional `aliases` metadata on its entries
+ * The aliases and keys of an args schema, both empty when it isn't an object schema. Of
+ * conflicting aliases, one that is an entry's key is left out, and a duplicate stays with the
+ * first entry that has it. `args_validate_schema` reports both.
  */
 export const args_extract_aliases = (schema: AnySchema): ArgsAliasesResult => {
 	const cache = get_schema_cache(schema);
@@ -391,14 +356,14 @@ export const args_extract_aliases = (schema: AnySchema): ArgsAliasesResult => {
 	};
 };
 
-// Internal: Try to coerce a string value to number if it looks numeric
+/** `value` as a number when `Number` reads it as a finite one. A blank string stays a string. */
 const coerce_value = (value: string): string | number => {
 	// Handle empty string
 	if (value === '') return value;
 	// Try to parse as number
 	const num = Number(value);
 	// Return number if valid and finite, otherwise keep as string
-	// This matches mri behavior: "123" -> 123, "12.5" -> 12.5, "1e5" -> 100000
+	// "123" -> 123, "12.5" -> 12.5, "1e5" -> 100000
 	// But "123abc" -> "123abc", "NaN" -> "NaN", "Infinity" -> "Infinity"
 	if (!Number.isNaN(num) && Number.isFinite(num) && value.trim() !== '') {
 		return num;
@@ -406,7 +371,10 @@ const coerce_value = (value: string): string | number => {
 	return value;
 };
 
-// Internal: Set a key on args as its last key, so the keys are in the order of their last appearance
+/**
+ * Sets a key and makes it the last one. `args_parse` reads the order of the keys to tell which of
+ * `x` and `no-x` was given last.
+ */
 const set_last = (args: Args, key: string, value: ArgValue): void => {
 	// deleting first moves an existing key to the end
 	// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
@@ -414,7 +382,7 @@ const set_last = (args: Args, key: string, value: ArgValue): void => {
 	args[key] = value;
 };
 
-// Internal: Set a value on args, handling arrays for repeated flags
+/** Sets the value of a flag, or adds it to those the flag already has, as an array. */
 const set_arg = (args: Args, key: string, value: string | number | boolean): void => {
 	if (key in args) {
 		// Convert to array or push to existing array
@@ -431,39 +399,28 @@ const set_arg = (args: Args, key: string, value: string | number | boolean): voi
 };
 
 /**
- * Parses raw CLI argv array into an Args object.
+ * Parses an argv array into flags and positionals, for `args_parse` to validate.
  *
- * A lightweight, dependency-free alternative to mri/minimist with compatible behavior.
+ * - `--flag` and `-f` → `true`, and `--no-flag` → `{flag: false}`
+ * - `--flag value`, `--flag=value`, `-f value`, and `-f=value` → the value, and `--flag=` → `''`
+ * - `-abc value` → `{a: true, b: true, c: 'value'}`
+ * - `--a 1 --a 2` → `{a: [1, 2]}`, while a bare `--a` or a `--no-a` replaces what came before it
+ * - `--` → everything after it is a positional
+ * - `-` alone → dropped, unless it comes after `--`
  *
- * Features:
- * - `--flag` → `{flag: true}`
- * - `--flag value` → `{flag: 'value'}` or `{flag: 123}` (numeric coercion)
- * - `--flag=value` → equals syntax
- * - `--flag=` → `{flag: ''}` (empty string, differs from mri which returns true)
- * - `-f` → `{f: true}` (short flag)
- * - `-f value` → `{f: 'value'}`
- * - `-abc` → `{a: true, b: true, c: true}` (combined short flags)
- * - `-abc value` → `{a: true, b: true, c: 'value'}` (last flag gets value)
- * - `--no-flag` → `{flag: false}` (negation prefix)
- * - `--` → stops flag parsing, rest become positionals
- * - Positionals collected in `_` array
- * - Repeated flags become arrays
- * - Keys are in the order of their last appearance, so `args_parse` can tell which of
- *   a `no-x` pair given both ways came last: `--b --a --b` → keys `a`, `b`
- *   (integer-like keys excepted, which JS always lists first)
+ * It doesn't know which flags are boolean, so in `--verbose build` it reads `build` as the value
+ * of `verbose`. Put positionals before the flags or after `--`. A value that starts with `-`
+ * needs the `=` form: `--count=-5`.
  *
- * Intentional differences from mri:
- * - `--flag=` returns `''` (mri returns `true`)
- * - `--flag= next` returns `{flag: '', _: ['next']}` (mri takes `next` as the value)
- * - `---flag` returns `{'-flag': true}` (mri strips all dashes)
- * - `['--flag', '']` preserves `''` (mri coerces to `0`)
- * - `--__proto__` works as a normal key (mri silently fails)
+ * A flag's value that reads as a number becomes one, so `007` is `7` and `0x10` is `16`, and a
+ * string entry of an `args_parse` schema refuses it. A flag given once isn't an array, so an array
+ * entry refuses it. Positionals stay strings.
  *
- * The returned object uses `Object.create(null)` to prevent prototype pollution
- * and allow any key name including `__proto__` and `constructor`.
+ * The flags are in the order each was last given, except that integer-like ones come first, as
+ * in any JS object. The object has no prototype, so any flag name is safe as a key, `__proto__`
+ * included.
  *
- * @param argv - raw argument array (typically process.argv.slice(2))
- * @returns parsed `Args` object with guaranteed `_` array (null prototype)
+ * @param argv - without the runtime and the script, as `process.argv.slice(2)`
  */
 export const argv_parse = (argv: Array<string>): ParsedArgs => {
 	// Use Object.create(null) to allow __proto__ as a normal key
@@ -502,7 +459,6 @@ export const argv_parse = (argv: Array<string>): ParsedArgs => {
 				const key = rest.slice(0, equals_index);
 				const value = rest.slice(equals_index + 1);
 				// Empty value after = becomes empty string (explicit value assignment)
-				// This differs from mri which treats it as boolean true
 				set_arg(args, key, coerce_value(value));
 				i++;
 				continue;
@@ -532,7 +488,7 @@ export const argv_parse = (argv: Array<string>): ParsedArgs => {
 			continue;
 		}
 
-		// Single dash is ignored (matches mri)
+		// Single dash is ignored
 		if (arg === '-') {
 			i++;
 			continue;

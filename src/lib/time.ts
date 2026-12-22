@@ -1,23 +1,19 @@
 /**
- * Time utilities.
- * Provides cross-platform high-resolution timing and measurement helpers.
+ * Measures elapsed time in nanoseconds, on Node and in browsers, and formats it.
  *
  * @module
  */
 
-/**
- * Timer interface for measuring elapsed time.
- * Returns time in nanoseconds for maximum precision.
- */
+/** A clock for measuring elapsed time. */
 export interface Timer {
-	/** Get current time in nanoseconds */
+	/**
+	 * The clock's reading in nanoseconds. Where it counts from is up to the timer, so only the
+	 * difference between two readings of one timer means anything.
+	 */
 	now: () => number;
 }
 
-/**
- * Node.js high-resolution timer using process.hrtime.bigint().
- * Provides true nanosecond precision.
- */
+/** Reads `process.hrtime.bigint()`, so it needs Node or a runtime with Node's `process`. */
 export const timer_node: Timer = {
 	now: (): number => {
 		const ns = process.hrtime.bigint();
@@ -26,16 +22,11 @@ export const timer_node: Timer = {
 };
 
 /**
- * Browser high-resolution timer using performance.now().
- * Converts milliseconds to nanoseconds for consistent API.
+ * Reads `performance.now()`, converted to nanoseconds.
  *
- * **Precision varies by browser due to Spectre/Meltdown mitigations:**
- * - Chrome: ~100μs (coarsened)
- * - Firefox: ~1ms (rounded)
- * - Safari: ~100μs
- * - Node.js: ~1μs
- *
- * For nanosecond-precision benchmarks, use Node.js with `timer_node`.
+ * Browsers coarsen that clock to hinder timing attacks, in steps that can be a millisecond long.
+ * Something faster than one step measures as 0 or as a whole step, so benchmark it on Node with
+ * `timer_node`, or time many runs of it together.
  */
 export const timer_browser: Timer = {
 	now: (): number => {
@@ -43,10 +34,6 @@ export const timer_browser: Timer = {
 	}
 };
 
-/**
- * Detect the best available timer function for the current environment.
- * Called once and cached for performance.
- */
 const detect_timer_fn = (): (() => number) => {
 	// Check if we're in Node.js with hrtime.bigint support
 
@@ -67,7 +54,6 @@ const detect_timer_fn = (): (() => number) => {
 	return () => Date.now() * 1_000_000;
 };
 
-// Cache the detected timer function
 let _cached_timer_fn: (() => number) | null = null;
 const get_timer_fn = (): (() => number) => {
 	if (_cached_timer_fn === null) {
@@ -77,49 +63,36 @@ const get_timer_fn = (): (() => number) => {
 };
 
 /**
- * Auto-detected timer based on environment.
- * Uses process.hrtime in Node.js, performance.now() in browsers.
- * The timer function is detected once and cached for performance.
+ * The first clock the runtime has, of `timer_node`'s, `timer_browser`'s, and `Date.now()`. It's
+ * chosen on the first reading and kept.
  */
 export const timer_default: Timer = {
 	now: (): number => get_timer_fn()()
 };
 
-/**
- * Time units and conversions.
- */
 export const TIME_NS_PER_US = 1_000;
 export const TIME_NS_PER_MS = 1_000_000;
 export const TIME_NS_PER_SEC = 1_000_000_000;
 
-/**
- * Convert nanoseconds to microseconds.
- */
 export const time_ns_to_us = (ns: number): number => ns / TIME_NS_PER_US;
 
-/**
- * Convert nanoseconds to milliseconds.
- */
 export const time_ns_to_ms = (ns: number): number => ns / TIME_NS_PER_MS;
 
-/**
- * Convert nanoseconds to seconds.
- */
 export const time_ns_to_sec = (ns: number): number => ns / TIME_NS_PER_SEC;
 
-/**
- * Time unit for formatting.
- */
 export type TimeUnit = 'ns' | 'us' | 'ms' | 's';
 
 /**
- * Display labels for time units (uses proper Unicode μ for microseconds).
+ * The label of each unit, as `time_format` writes it. The one for `us` starts with the Greek
+ * letter `μ` (U+03BC), not the micro sign (U+00B5) that looks the same.
  */
 export const TIME_UNIT_DISPLAY: Record<TimeUnit, string> = { ns: 'ns', us: 'μs', ms: 'ms', s: 's' };
 
 /**
- * Detect the best time unit for a set of nanosecond values.
- * Chooses the unit where most values fall in the range 1-9999.
+ * One unit to show a set of nanosecond values in: the largest in which their median is at least
+ * 1, or `ns` when it's under a nanosecond. The median of an even count is the upper of the two
+ * middle values. Values that are zero, negative, or not finite are ignored, and with none left
+ * the unit is `ms`.
  */
 export const time_unit_detect_best = (values_ns: Array<number>): TimeUnit => {
 	if (values_ns.length === 0) return 'ms';
@@ -144,10 +117,7 @@ export const time_unit_detect_best = (values_ns: Array<number>): TimeUnit => {
 	}
 };
 
-/**
- * Format time with a specific unit.
- * @returns formatted string like "3.87μs"
- */
+/** Formats nanoseconds in `unit`, like `3.87μs`. `NaN` and the infinities get no unit. */
 export const time_format = (ns: number, unit: TimeUnit, decimals: number = 2): string => {
 	if (!isFinite(ns)) return String(ns);
 
@@ -164,15 +134,15 @@ export const time_format = (ns: number, unit: TimeUnit, decimals: number = 2): s
 };
 
 /**
- * Format time with adaptive units (ns/μs/ms/s) based on magnitude.
- * @returns formatted string like "3.87μs" or "1.23ms"
+ * Formats nanoseconds in the largest unit in which the value is at least 1, and in `ns` below
+ * that. A negative value is always in `ns`, however large.
  *
  * @example
  * ```ts
- * time_format_adaptive(1500) // "1.50μs"
- * time_format_adaptive(3870) // "3.87μs"
- * time_format_adaptive(1500000) // "1.50ms"
- * time_format_adaptive(1500000000) // "1.50s"
+ * time_format_adaptive(500) // => '500.00ns'
+ * time_format_adaptive(1500) // => '1.50μs'
+ * time_format_adaptive(1500000) // => '1.50ms'
+ * time_format_adaptive(1500000000) // => '1.50s'
  * ```
  */
 export const time_format_adaptive = (ns: number, decimals: number = 2): string => {
@@ -190,26 +160,19 @@ export const time_format_adaptive = (ns: number, decimals: number = 2): string =
 	}
 };
 
-/**
- * Result from timing a function execution.
- * All times in nanoseconds for maximum precision.
- */
+/** One timed call, its elapsed time given in three units. */
 export interface TimeResult {
-	/** Elapsed time in nanoseconds */
 	elapsed_ns: number;
-	/** Elapsed time in microseconds (convenience) */
 	elapsed_us: number;
-	/** Elapsed time in milliseconds (convenience) */
 	elapsed_ms: number;
-	/** Start time in nanoseconds (from timer.now()) */
+	/** The timer's reading before the call. */
 	started_at_ns: number;
-	/** End time in nanoseconds (from timer.now()) */
+	/** The timer's reading after the call. */
 	ended_at_ns: number;
 }
 
 /**
- * Time an asynchronous function execution.
- * @param timer - timer to use (defaults to `timer_default`)
+ * Calls `fn` once and times it until its promise resolves.
  *
  * @example
  * ```ts
@@ -242,8 +205,8 @@ export const time_async = async <T>(
 };
 
 /**
- * Time a synchronous function execution.
- * @param timer - timer to use (defaults to `timer_default`)
+ * Calls `fn` once and times it until it returns. A promise it returns isn't awaited, which is
+ * what `time_async` is for.
  *
  * @example
  * ```ts
@@ -275,17 +238,17 @@ export const time_sync = <T>(
 };
 
 /**
- * Measure multiple executions of a function and return all timings.
- * @param timer - timer to use (defaults to `timer_default`)
- * @returns array of elapsed times in nanoseconds
+ * Calls `fn` `iterations` times, one after another, and returns how long each call took in
+ * nanoseconds, in order. There is no warmup. Every call is awaited, so the time of a
+ * synchronous `fn` includes the cost of an `await`.
  *
  * @example
  * ```ts
+ * import {BenchmarkStats} from '@fuzdev/fuz_util/benchmark_stats.ts';
+ *
  * const timings_ns = await time_measure(async () => {
  *   await process_data();
  * }, 100);
- *
- * import {BenchmarkStats} from './benchmark_stats.ts';
  * const stats = new BenchmarkStats(timings_ns);
  * console.log(`Mean: ${time_format_adaptive(stats.mean_ns)}`);
  * ```

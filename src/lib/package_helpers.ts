@@ -1,21 +1,6 @@
 /**
- * Package and repository URL helpers.
- *
- * Generic utilities for building URLs and parsing package/repository metadata.
- * These functions have no framework dependencies and can be used at build-time or runtime.
- *
- * URL builders:
- * - `url_github_file` - GitHub file permalink
- * - `url_npm_package` - npm package page
- * - `url_logo` - library logo URL from homepage + `logo`
- *
- * Parsers:
- * - `repo_url_parse` - extract repo URL from `package.json` repository field
- * - `repo_name_parse` - extract repo name from scoped package name
- * - `repo_url_github_owner` - extract GitHub owner from repo URL
- *
- * Predicates:
- * - `package_is_published` - check if package is published to npm
+ * Derives a package's URLs, names, and published status from the fields of its `package.json`.
+ * It works on the text alone: no URL is fetched or checked to exist.
  *
  * @module
  */
@@ -24,18 +9,11 @@ import { ensure_end, strip_end, strip_start } from './string.ts';
 import type { PackageJson } from './package_json.ts';
 
 /**
- * Build GitHub file URL for a repository.
+ * The GitHub page of a file on the repo's `main` branch, whatever its default branch is.
  *
- * @param repo_url - repository URL (e.g., 'https://github.com/owner/repo')
- * @param file_path - path to the file (leading './' is stripped)
- * @param line - optional line number for deep linking
- * @returns full GitHub URL to the file on the main branch
- *
- * @example
- * ```ts
- * url_github_file('https://github.com/foo/bar', 'src/index.ts')
- * // => 'https://github.com/foo/bar/blob/main/src/index.ts'
- * ```
+ * @param repo_url - without a trailing slash, as `repo_url_parse` returns it
+ * @param file_path - relative to the repo root, and not URL-encoded here
+ * @param line - 1-based
  *
  * @example
  * ```ts
@@ -50,21 +28,13 @@ export const url_github_file = (repo_url: string, file_path: string, line?: numb
 };
 
 /**
- * Extract GitHub owner/org name from repository URL.
- *
- * @param repo_url - repository URL (e.g., 'https://github.com/owner/repo')
- * @returns owner name, or null if not a valid GitHub URL
- *
- * @example
- * ```ts
- * repo_url_github_owner('https://github.com/fuzdev/fuz_ui')
- * // => 'fuzdev'
- * ```
+ * The user or organization that owns a GitHub repo, or `null` when `repo_url` isn't
+ * `https://github.com/` followed by an owner. Other forms of a GitHub URL, such as
+ * `git@github.com:owner/repo`, give `null` too.
  *
  * @example
  * ```ts
- * repo_url_github_owner('https://gitlab.com/foo/bar')
- * // => null (not a GitHub URL)
+ * repo_url_github_owner('https://github.com/fuzdev/fuz_ui') // => 'fuzdev'
  * ```
  */
 export const repo_url_github_owner = (repo_url: string): string | null => {
@@ -74,35 +44,20 @@ export const repo_url_github_owner = (repo_url: string): string | null => {
 	return parts[0] || null;
 };
 
-/**
- * Build npm package URL.
- *
- * @param package_name - package name (can be scoped like '@org/package')
- * @returns full npm package page URL
- *
- * @example
- * ```ts
- * url_npm_package('@fuzdev/fuz_ui')
- * // => 'https://www.npmjs.com/package/@fuzdev/fuz_ui'
- * ```
- */
+/** The package's page on npmjs.com. */
 export const url_npm_package = (package_name: string): string =>
 	'https://www.npmjs.com/package/' + package_name;
 
 /**
- * Build a library's logo URL from its homepage and optional `logo` path.
+ * A package's logo URL, or `null` without a homepage.
  *
- * Resolves `logo` relative to `homepage_url`, falling back to `favicon.png` at
- * the homepage root. Returns `null` when there's no homepage.
- *
- * @param homepage_url - the library's homepage, or `null`
- * @param logo - the `logo` field from `package.json` (relative to the homepage)
- * @returns the resolved logo URL, or `null`
+ * @param logo - the `logo` field of `package.json`, appended to `homepage_url` as a path beneath
+ * it, even when it starts with a slash or is itself a URL. When it's missing or empty,
+ * `favicon.png` is used.
  *
  * @example
  * ```ts
- * url_logo('https://fuz.dev', 'logo.svg')
- * // => 'https://fuz.dev/logo.svg'
+ * url_logo('https://fuz.dev', 'logo.svg') // => 'https://fuz.dev/logo.svg'
  * ```
  */
 export const url_logo = (homepage_url: string | null, logo: string | undefined): string | null =>
@@ -111,37 +66,24 @@ export const url_logo = (homepage_url: string | null, logo: string | undefined):
 		: null;
 
 /**
- * Check if a package is published to npm.
- *
- * A package is considered published if:
- * - It's not marked as private
- * - It has exports defined
- * - Its version is not the initial '0.0.1'
- *
- * @param package_json - the `package.json` object to check
- * @returns `true` if the package appears to be published
+ * Whether a package looks published, a guess that doesn't ask npm: it has `exports`, isn't
+ * `private`, and its version isn't `0.0.1`, taken as the version of a package never released. A
+ * missing version passes.
  */
 export const package_is_published = (package_json: PackageJson): boolean => {
 	return !package_json.private && !!package_json.exports && package_json.version !== '0.0.1';
 };
 
 /**
- * Extract repository name without scope from package name.
+ * A package name without its scope, which is the repo's name when the repo is named after the
+ * package.
  *
- * @param name - package name (can be scoped like '@org/package')
- * @returns repository name without scope
- * @throws Error if scoped package name is malformed
- *
- * @example
- * ```ts
- * repo_name_parse('@fuzdev/fuz_ui')
- * // => 'fuz_ui'
- * ```
+ * @throws Error if `name` starts with `@` and has no `/`
  *
  * @example
  * ```ts
- * repo_name_parse('lodash')
- * // => 'lodash'
+ * repo_name_parse('@fuzdev/fuz_ui') // => 'fuz_ui'
+ * repo_name_parse('lodash') // => 'lodash'
  * ```
  */
 export const repo_name_parse = (name: string): string => {
@@ -156,30 +98,16 @@ export const repo_name_parse = (name: string): string => {
 };
 
 /**
- * Parse repository URL from `package.json` format.
+ * The URL in the `repository` field of a `package.json`, without a `git+` prefix, a `.git`
+ * suffix, or a trailing slash. It's `null` when the field is missing or has no URL.
  *
- * Handles both string format and object format with `url` property.
- * Strips common prefixes ('git+') and suffixes ('.git', '/').
- *
- * @param repository - the repository field from `package.json`
- * @returns clean repository URL, or null if not provided
+ * Nothing is converted to `https:`, so an npm shorthand like `github:foo/bar` comes back as is,
+ * and an `ssh:` URL stays one.
  *
  * @example
  * ```ts
- * repo_url_parse('https://github.com/foo/bar')
+ * repo_url_parse({type: 'git', url: 'git+https://github.com/foo/bar.git'})
  * // => 'https://github.com/foo/bar'
- * ```
- *
- * @example
- * ```ts
- * repo_url_parse({url: 'git+https://github.com/foo/bar.git'})
- * // => 'https://github.com/foo/bar'
- * ```
- *
- * @example
- * ```ts
- * repo_url_parse(undefined)
- * // => null
  * ```
  */
 export const repo_url_parse = (repository: PackageJson['repository']): string | null => {
