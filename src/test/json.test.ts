@@ -432,6 +432,17 @@ describe('json_stringify_deterministic', () => {
 		assert.deepStrictEqual(parsed, obj);
 	});
 
+	test('keeps an own `__proto__` key', () => {
+		const obj = JSON.parse('{"z":1,"__proto__":{"b":1,"a":2}}');
+		assert.strictEqual(json_stringify_deterministic(obj), '{"__proto__":{"a":2,"b":1},"z":1}');
+	});
+
+	test('writes boxed primitives as `JSON.stringify` does', () => {
+		const obj = { n: Object(5), s: Object('ab'), b: Object(false) };
+		assert.strictEqual(json_stringify_deterministic(obj), '{"b":false,"n":5,"s":"ab"}');
+		assert.throws(() => json_stringify_deterministic(Object(1n)), TypeError);
+	});
+
 	test('throws on circular references', () => {
 		const obj: any = { z: 1, a: 2 };
 		obj.circular = obj;
@@ -458,9 +469,4 @@ describe('json_stringify_deterministic', () => {
 			json_stringify_deterministic(config2)
 		);
 	});
-});
-
-test('json_stringify_deterministic keeps an own `__proto__` key', () => {
-	const json = '{"__proto__":{"b":1},"a":2}';
-	assert.strictEqual(json_stringify_deterministic(JSON.parse(json)), json);
 });
