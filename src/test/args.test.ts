@@ -180,6 +180,26 @@ describe('args_serialize', () => {
 	test('empty positionals array', () => {
 		assert.deepEqual(args_serialize({ _: [] }), []);
 	});
+
+	test('values that would read back as something else take the `=` form', () => {
+		assert.deepEqual(args_serialize({ n: -5, file: ['-a', 'b'], 'no-cache': 'why' }), [
+			'-n=-5',
+			'--file=-a',
+			'--file',
+			'b',
+			'--no-cache=why'
+		]);
+	});
+
+	test('positionals from the first that starts with a dash go last, after `--`', () => {
+		assert.deepEqual(args_serialize({ _: ['a', '-x', 'b'], watch: true }), [
+			'a',
+			'--watch',
+			'--',
+			'-x',
+			'b'
+		]);
+	});
 });
 
 describe('args_parse', () => {
@@ -393,6 +413,21 @@ describe('args_parse', () => {
 			// 'o' is processed first, so 'first' is used
 			assert.strictEqual(result.value.output, 'first');
 		}
+	});
+
+	const undefined_cases: Array<[string, Args]> = [
+		['the own key after the alias', { v: true, verbose: undefined }],
+		['the own key before the alias', { verbose: undefined, v: true }],
+		['an earlier alias', { v: undefined, verb: true }]
+	];
+
+	test.each(undefined_cases)('an alias is kept when %s is `undefined`', (_description, args) => {
+		const schema = s.object({
+			verbose: meta(s.with_default(s.boolean, false), { aliases: ['v', 'verb'] })
+		});
+		const result = args_parse(args, schema);
+		assert.ok(result.ok);
+		assert.deepEqual(result.value, { verbose: true });
 	});
 
 	test('handles wrapped object schema', () => {
@@ -972,7 +1007,11 @@ describe('argv_parse', () => {
 			['complex args', { _: ['src'], verbose: true, output: 'dist', count: 42 }],
 			['repeated flags', { _: [], file: ['a.ts', 'b.ts', 'c.ts'] }],
 			['only positionals', { _: ['src', 'lib', 'test'] }],
-			['empty args', {}]
+			['empty args', {}],
+			['negative number', { _: [], n: -5, count: -5 }],
+			['value starting with a dash', { _: [], file: ['-a', 'b', '--c', '-'] }],
+			['positional starting with a dash', { _: ['a', '-x', 'b', '--', '-'], verbose: true }],
+			['value of a `no-` key', { _: [], 'no-cache': 'why', 'no-retry': [1, 2] }]
 		];
 
 		test.each(round_trip_cases)('%s', (_description, original) => {

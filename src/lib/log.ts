@@ -194,6 +194,13 @@ export const configure_log_from_env = (env: LogEnv, terminals: LogTerminals): vo
 };
 
 /**
+ * Escapes the `%`s of a prefix, which a console reads as a format string when arguments follow it.
+ * With none it prints the prefix as is, so nothing is escaped.
+ */
+const escape_prefix = (prefix: string, args: Array<unknown>): string =>
+	args.length === 0 ? prefix : prefix.replaceAll('%', '%%');
+
+/**
  * A leveled logger over `console`, with labeled child loggers.
  *
  * `level`, `colors`, and `console` each resolve on every log call: the logger's own, else its
@@ -455,13 +462,13 @@ export class Logger {
 	/** Logs to `console.error` after `🞩error🞩` and the label, at every level but `'off'`. */
 	error(...args: Array<unknown>): void {
 		if (this.#get_cached_level() < LOG_LEVEL_VALUES.error) return;
-		this.console.error(this.#get_error_prefix(), ...args);
+		this.console.error(escape_prefix(this.#get_error_prefix(), args), ...args);
 	}
 
 	/** Logs to `console.warn` after `⚑warn⚑` and the label, at `'warn'` and more verbose levels. */
 	warn(...args: Array<unknown>): void {
 		if (this.#get_cached_level() < LOG_LEVEL_VALUES.warn) return;
-		this.console.warn(this.#get_warn_prefix(), ...args);
+		this.console.warn(escape_prefix(this.#get_warn_prefix(), args), ...args);
 	}
 
 	/** Logs to `console.log` after the label alone, at `'info'` and `'debug'`. */
@@ -469,7 +476,7 @@ export class Logger {
 		if (this.#get_cached_level() < LOG_LEVEL_VALUES.info) return;
 		const prefix = this.#get_info_prefix();
 		if (prefix) {
-			this.console.log(prefix, ...args);
+			this.console.log(escape_prefix(prefix, args), ...args);
 		} else {
 			this.console.log(...args);
 		}
@@ -478,7 +485,7 @@ export class Logger {
 	/** Logs to `console.log` after `┆debug┆` and the label, at `'debug'` only. */
 	debug(...args: Array<unknown>): void {
 		if (this.#get_cached_level() < LOG_LEVEL_VALUES.debug) return;
-		this.console.log(this.#get_debug_prefix(), ...args);
+		this.console.log(escape_prefix(this.#get_debug_prefix(), args), ...args);
 	}
 
 	/** Logs to `console.log` with no prefix or label, at every level, `'off'` included. */

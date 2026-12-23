@@ -183,7 +183,7 @@ export const args_validate_schema = (
  * back to a `with_default` gets the same array.
  *
  * An alias gives way when its entry's own key is given too. Of two aliases for one entry, the
- * earlier key in `unparsed_args` wins.
+ * earlier key in `unparsed_args` wins. In both, an `undefined` value counts as not given.
  *
  * When the schema has both `x` and `no-x` as booleans with defaults, they are kept opposite. If
  * one is given, it decides. If both are, as by `-C --color` with `C` an alias of `no-color`, the
@@ -222,10 +222,16 @@ export const args_parse = <TOutput extends Record<string, ArgValue> = Args>(
 	for (const [key, value] of Object.entries(unparsed_args)) {
 		const canonical = cache.aliases.get(key);
 		if (canonical === undefined) {
-			expanded[key] = Array.isArray(value) ? [...value] : value;
+			// an `undefined` isn't given, so it doesn't replace the value of an earlier alias
+			if (value !== undefined || expanded[key] === undefined) {
+				expanded[key] = Array.isArray(value) ? [...value] : value;
+			}
 			if (value !== undefined) positions.set(key, position);
-		} else if (!Object.hasOwn(expanded, canonical) && !Object.hasOwn(unparsed_args, canonical)) {
-			// only expand if canonical not already present (canonical takes precedence),
+		} else if (
+			expanded[canonical] === undefined &&
+			(!Object.hasOwn(unparsed_args, canonical) || unparsed_args[canonical] === undefined)
+		) {
+			// only expand if canonical not already given (canonical takes precedence),
 			// the alias key itself is stripped
 			expanded[canonical] = Array.isArray(value) ? [...value] : value;
 			if (value !== undefined) positions.set(canonical, position);
@@ -266,15 +272,15 @@ export const args_parse = <TOutput extends Record<string, ArgValue> = Args>(
 /**
  * Turns args back into an argv array, such as for passing on to a subprocess.
  *
- * - The positionals come first, so that a bare flag doesn't take one as its value.
+ * - The positionals come first, so that a bare flag doesn't take one as its value. From the first
+ *   that starts with `-`, they go last instead, after a `--`.
  * - `true` becomes a bare flag, and an array repeats its flag for each item.
+ * - A value is its own item after the flag, or joined to it with `=` when it starts with `-` or
+ *   the flag with `--no-`: `-n=-5`, `--no-cache=why`.
  * - `false` and `undefined` are left out. A `false` is lost when the reader defaults the flag to
  *   `true`, since it isn't written as `--no-x`.
  * - Of an `x` and a `no-x` that are both truthy, only the later key is written, as `args_parse`
  *   resolves two booleans.
- *
- * A value or a positional that starts with `-`, such as a negative number, is written as is, so
- * `argv_parse` doesn't read it back as what it was.
  *
  * @param schema - an args schema. With one, each flag is written under the shortest of its key
  * and its aliases.
@@ -306,9 +312,16 @@ export const args_serialize = (args: Args, schema?: AnySchema): Array<string> =>
 	const add_value = (name: string, value: string | number | boolean | undefined): void => {
 		if (value === undefined) return;
 		if (value === false) return; // Can't represent false as bare flag
-		result.push(name);
-		if (typeof value !== 'boolean') {
-			result.push(value + '');
+		if (value === true) {
+			result.push(name);
+			return;
+		}
+		const text = value + '';
+		// `argv_parse` reads a separate `-5` as a flag, and `--no-x` without `=` as a negation
+		if (text.startsWith('-') || name.startsWith('--no-')) {
+			result.push(`${name}=${text}`);
+		} else {
+			result.push(name, text);
 		}
 	};
 
@@ -340,7 +353,10 @@ export const args_serialize = (args: Args, schema?: AnySchema): Array<string> =>
 		}
 	}
 
-	return positionals ? [...positionals, ...result] : result;
+	if (!positionals) return result;
+	const dash_index = positionals.findIndex((p) => p.startsWith('-'));
+	if (dash_index === -1) return [...positionals, ...result];
+	return [...positionals.slice(0, dash_index), ...result, '--', ...positionals.slice(dash_index)];
 };
 
 /**
