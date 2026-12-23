@@ -1,0 +1,1 @@
+export{t as component}from"../chunks/D2-tUOU_.js";
