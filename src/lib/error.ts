@@ -3,7 +3,11 @@
  * Useful for exhaustive matching.
  */
 export class UnreachableError extends Error {
-	constructor(value: never, message = `Unreachable case: ${value}`, options?: ErrorOptions) {
+	constructor(
+		value: never,
+		message = `Unreachable case: ${String(value)}`,
+		options?: ErrorOptions
+	) {
 		super(message, options);
 	}
 }

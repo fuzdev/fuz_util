@@ -12,8 +12,11 @@ import {
 	print_boolean,
 	print_value,
 	print_error,
-	print_timing
+	print_timing,
+	print_timings
 } from '#lib/print.ts';
+import { RecordingLogger } from '#lib/recording_logger.ts';
+import { Timings } from '#lib/timings.ts';
 
 let original_st: typeof st;
 
@@ -211,5 +214,41 @@ describe('configure_print_colors', () => {
 		} finally {
 			configure_print_colors(null);
 		}
+	});
+});
+
+describe('values that are hard to print', () => {
+	test('a negative number has its sign before the digits', () => {
+		assert.strictEqual(print_number_with_separators('-123'), '-123');
+		assert.strictEqual(print_number_with_separators('-1234.5'), '-1,234.5');
+		assert.strictEqual(print_ms(-1234), '-1,234ms');
+		assert.strictEqual(print_ms(-0.05), '-0.05ms');
+		assert.strictEqual(print_ms(-5), '-5.0ms');
+	});
+
+	test('print_value takes a symbol, a bigint, and an object JSON refuses', () => {
+		assert.strictEqual(print_value(Symbol('a')), 'Symbol(a)');
+		assert.strictEqual(print_value(1n), '1');
+		assert.strictEqual(print_value({ n: 1n }), '[object Object]');
+		const circular: Record<string, unknown> = {};
+		circular.self = circular;
+		assert.strictEqual(print_value(circular), '[object Object]');
+	});
+
+	test('print_error takes anything thrown', () => {
+		for (const thrown of [null, undefined, 'text', Symbol('a')]) {
+			assert.strictEqual(
+				print_error(thrown as unknown as Error),
+				`Unknown error: ${String(thrown)}`
+			);
+		}
+	});
+
+	test('print_timings logs each timing', () => {
+		const log = new RecordingLogger();
+		const timings = new Timings();
+		timings.start('running');
+		print_timings(timings, log);
+		assert.deepStrictEqual(log.texts('debug'), ['... ← running']);
 	});
 });

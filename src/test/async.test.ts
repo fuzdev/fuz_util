@@ -3,12 +3,12 @@ import { test, assert, describe } from 'vitest';
 import {
 	wait,
 	is_promise,
-	create_deferred,
 	AsyncSemaphore,
 	each_concurrent,
 	map_concurrent,
 	map_concurrent_settled
 } from '#lib/async.ts';
+import { assert_rejects } from '#lib/testing.ts';
 
 const make_concurrency_tracker = () => {
 	let max = 0;
@@ -89,65 +89,6 @@ describe('is_promise', () => {
 
 	test('function returns false', () => {
 		assert.isFalse(is_promise(() => {}));
-	});
-});
-
-describe('create_deferred', () => {
-	test('resolves with value', async () => {
-		const deferred = create_deferred<number>();
-		deferred.resolve(42);
-		const result = await deferred.promise;
-		assert.strictEqual(result, 42);
-	});
-
-	test('rejects with error', async () => {
-		const deferred = create_deferred<number>();
-		const error = new Error('test error');
-		deferred.reject(error);
-		const caught = await deferred.promise.catch((e: unknown) => e);
-		assert.strictEqual(caught, error);
-		assert.instanceOf(caught, Error);
-		assert.strictEqual(caught.message, 'test error');
-	});
-
-	test('promise resolves only once', async () => {
-		const deferred = create_deferred<number>();
-		deferred.resolve(1);
-		deferred.resolve(2); // second resolve is ignored
-		const result = await deferred.promise;
-		assert.strictEqual(result, 1);
-	});
-
-	test('promise rejects only once', async () => {
-		const deferred = create_deferred<number>();
-		const error = new Error('first rejection');
-		deferred.reject(error);
-		deferred.reject(new Error('second rejection')); // second reject is ignored
-		const caught = await deferred.promise.catch((e: unknown) => e);
-		assert.strictEqual(caught, error);
-	});
-
-	test('resolve after reject is ignored', async () => {
-		const deferred = create_deferred<number>();
-		const error = new Error('rejection');
-		deferred.reject(error);
-		deferred.resolve(42); // ignored — already rejected
-		const caught = await deferred.promise.catch((e: unknown) => e);
-		assert.strictEqual(caught, error);
-	});
-
-	test('can be awaited before resolving', async () => {
-		const deferred = create_deferred<string>();
-		const promise = deferred.promise.then((v) => v + '!');
-		setTimeout(() => deferred.resolve('hello'), 10);
-		const result = await promise;
-		assert.strictEqual(result, 'hello!');
-	});
-
-	test('works with void type', async () => {
-		const deferred = create_deferred<void>();
-		deferred.resolve();
-		await deferred.promise;
 	});
 });
 
@@ -1213,4 +1154,117 @@ describe('AsyncSemaphore', () => {
 		await sem.acquire();
 		await sem.acquire();
 	});
+});
+
+/** Yields each of `values`, then throws if `error` is given, recording that it was closed. */
+const create_items = (values: Array<number>, error?: Error) => {
+	const state = { closed: false };
+	const items = (function* () {
+		try {
+			yield* values;
+			if (error) throw error;
+		} finally {
+			state.closed = true;
+		}
+	})();
+	return { items, state };
+};
+
+describe.each<
+	[
+		name: string,
+		run: (
+			items: Iterable<number>,
+			concurrency: number,
+			fn: (n: number) => Promise<void> | void,
+			signal?: AbortSignal
+		) => Promise<unknown>
+	]
+>([
+	['each_concurrent', each_concurrent],
+	['map_concurrent', map_concurrent],
+	['map_concurrent_settled', map_concurrent_settled]
+])('%s over a generator', (_name, run) => {
+	test.each([1, 2])('rejects when it throws, at a concurrency of %i', async (concurrency) => {
+		const { items } = create_items([1, 2, 3], new Error('items broke'));
+		await assert_rejects(() => run(items, concurrency, () => wait()), /items broke/);
+	});
+
+	test.each(['generator', 'array'])(
+		'starts nothing more once `fn` aborts, for a %s',
+		async (kind) => {
+			const { items: generator, state } = create_items([1, 2, 3]);
+			const items = kind === 'array' ? [1, 2, 3] : generator;
+			const controller = new AbortController();
+			const started: Array<number> = [];
+			const running = run(
+				items,
+				3,
+				(n) => {
+					started.push(n);
+					controller.abort(new Error('stopped'));
+				},
+				controller.signal
+			);
+			// the settled one resolves with what it has
+			await Promise.allSettled([running]);
+			assert.deepStrictEqual(started, [1]);
+			assert.strictEqual(state.closed, kind === 'generator');
+		}
+	);
+
+	test('starts nothing more once the generator aborts, and closes it', async () => {
+		const controller = new AbortController();
+		let closed = false;
+		const items = (function* () {
+			try {
+				yield 1;
+				controller.abort(new Error('stopped'));
+				yield 2;
+			} finally {
+				closed = true;
+			}
+		})();
+		const started: Array<number> = [];
+		await Promise.allSettled([run(items, 3, (n) => void started.push(n), controller.signal)]);
+		assert.deepStrictEqual(started, [1]);
+		assert.ok(closed);
+	});
+
+	test('takes its listener off the signal however it ends', async () => {
+		const controller = new AbortController();
+		const { signal } = controller;
+		let listeners = 0;
+		const add = signal.addEventListener.bind(signal);
+		const remove = signal.removeEventListener.bind(signal);
+		signal.addEventListener = (...args: Parameters<typeof add>) => {
+			listeners++;
+			add(...args);
+		};
+		signal.removeEventListener = (...args: Parameters<typeof remove>) => {
+			listeners--;
+			remove(...args);
+		};
+		await run([1, 2], 1, () => {}, signal);
+		assert.strictEqual(listeners, 0);
+		await Promise.allSettled([run(create_items([1], new Error('a')).items, 1, () => {}, signal)]);
+		assert.strictEqual(listeners, 0);
+		const aborted = run([1], 1, () => wait(), signal);
+		assert.strictEqual(listeners, 1);
+		controller.abort(new Error('stopped'));
+		await Promise.allSettled([aborted]);
+		assert.strictEqual(listeners, 0);
+	});
+});
+
+test('map_concurrent closes a generator it stops taking from after a failure', async () => {
+	const { items, state } = create_items([1, 2, 3]);
+	await assert_rejects(
+		() =>
+			map_concurrent(items, 1, () => {
+				throw new Error('fn broke');
+			}),
+		/fn broke/
+	);
+	assert.ok(state.closed);
 });

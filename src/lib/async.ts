@@ -8,21 +8,92 @@ export const wait = (duration = 0): Promise<void> =>
 export const is_promise = (value: unknown): value is Promise<unknown> =>
 	value != null && typeof (value as Promise<unknown>).then === 'function';
 
-/** A promise with its `resolve` and `reject`, so other code can settle it. */
-export interface Deferred<T> {
-	promise: Promise<T>;
-	resolve: (value: T) => void;
-	reject: (reason: any) => void;
-}
+/** Lets a generator run its `finally`, when its items won't all be taken. */
+const close_iterator = (iterator: Iterator<unknown>): void => {
+	try {
+		iterator.return?.();
+	} catch {
+		// the error or abort that ended the run is the one to report
+	}
+};
 
-export const create_deferred = <T>(): Deferred<T> => {
-	let resolve!: (value: T) => void;
-	let reject!: (reason: any) => void;
-	const promise: Promise<T> = new Promise((res, rej) => {
-		resolve = res;
-		reject = rej;
+/** The loop of `each_concurrent` and `map_concurrent`, which differ in what `on_value` does. */
+const run_concurrent = async <T, R>(
+	items: Iterable<T>,
+	concurrency: number,
+	fn: (item: T, index: number) => Promise<R> | R,
+	signal: AbortSignal | undefined,
+	on_value?: (value: R, index: number) => void
+): Promise<void> => {
+	if (!(concurrency >= 1)) {
+		throw new Error('concurrency must be at least 1');
+	}
+	signal?.throwIfAborted();
+
+	const iterator = items[Symbol.iterator]();
+	let next_index = 0;
+	let active_count = 0;
+	let ended = false;
+
+	return new Promise((resolve, reject) => {
+		const end = (): void => {
+			ended = true;
+			signal?.removeEventListener('abort', on_abort);
+		};
+
+		const fail = (error: unknown): void => {
+			if (ended) return;
+			end();
+			close_iterator(iterator);
+			reject(error); // eslint-disable-line @typescript-eslint/prefer-promise-reject-errors
+		};
+
+		function on_abort(): void {
+			fail(signal!.reason);
+		}
+
+		signal?.addEventListener('abort', on_abort);
+
+		const run_next = (): void => {
+			while (active_count < concurrency) {
+				if (ended) return; // `fn` can end the run before it returns, by aborting the signal
+				let next;
+				try {
+					next = iterator.next();
+				} catch (error) {
+					if (ended) return;
+					end();
+					reject(error); // eslint-disable-line @typescript-eslint/prefer-promise-reject-errors
+					return;
+				}
+				if (ended) {
+					close_iterator(iterator); // `items` aborted the signal, and can't be closed while it runs
+					return;
+				}
+				if (next.done) {
+					if (active_count === 0) {
+						end();
+						resolve();
+					}
+					return;
+				}
+				const index = next_index++;
+				const item = next.value;
+				active_count++;
+
+				new Promise<R>((r) => r(fn(item, index)))
+					.then((value) => {
+						if (ended) return;
+						on_value?.(value, index);
+						active_count--;
+						run_next();
+					})
+					.catch(fail);
+			}
+		};
+
+		run_next();
 	});
-	return { promise, resolve, reject };
 };
 
 /**
@@ -40,73 +111,12 @@ export const create_deferred = <T>(): Deferred<T> => {
  * );
  * ```
  */
-export const each_concurrent = async <T>(
+export const each_concurrent = <T>(
 	items: Iterable<T>,
 	concurrency: number,
 	fn: (item: T, index: number) => Promise<void> | void,
 	signal?: AbortSignal
-): Promise<void> => {
-	if (!(concurrency >= 1)) {
-		throw new Error('concurrency must be at least 1');
-	}
-
-	const iterator = items[Symbol.iterator]();
-	let next_index = 0;
-	let active_count = 0;
-	let rejected = false;
-
-	return new Promise((resolve, reject) => {
-		const cleanup = signal ? () => signal.removeEventListener('abort', on_abort) : undefined;
-
-		const done = (): void => {
-			cleanup?.();
-			resolve();
-		};
-
-		const fail = (error: unknown): void => {
-			if (rejected) return;
-			rejected = true;
-			cleanup?.();
-			reject(error); // eslint-disable-line @typescript-eslint/prefer-promise-reject-errors
-		};
-
-		function on_abort(): void {
-			fail(signal!.reason);
-		}
-
-		if (signal?.aborted) {
-			fail(signal.reason);
-			return;
-		}
-		signal?.addEventListener('abort', on_abort);
-
-		const run_next = (): void => {
-			if (rejected) return;
-
-			// Spawn workers up to concurrency limit
-			while (active_count < concurrency) {
-				const next = iterator.next();
-				if (next.done) {
-					if (active_count === 0) done();
-					return;
-				}
-				const index = next_index++;
-				const item = next.value;
-				active_count++;
-
-				new Promise<void>((r) => r(fn(item, index)))
-					.then(() => {
-						if (rejected) return;
-						active_count--;
-						run_next();
-					})
-					.catch(fail);
-			}
-		};
-
-		run_next();
-	});
-};
+): Promise<void> => run_concurrent(items, concurrency, fn, signal);
 
 /**
  * Maps over items, at most `concurrency` at a time, with the results in input order.
@@ -131,68 +141,11 @@ export const map_concurrent = async <T, R>(
 	fn: (item: T, index: number) => Promise<R> | R,
 	signal?: AbortSignal
 ): Promise<Array<R>> => {
-	if (!(concurrency >= 1)) {
-		throw new Error('concurrency must be at least 1');
-	}
-
 	const results: Array<R> = [];
-	const iterator = items[Symbol.iterator]();
-	let next_index = 0;
-	let active_count = 0;
-	let rejected = false;
-
-	return new Promise((resolve, reject) => {
-		const cleanup = signal ? () => signal.removeEventListener('abort', on_abort) : undefined;
-
-		const done = (): void => {
-			cleanup?.();
-			resolve(results);
-		};
-
-		const fail = (error: unknown): void => {
-			if (rejected) return;
-			rejected = true;
-			cleanup?.();
-			reject(error); // eslint-disable-line @typescript-eslint/prefer-promise-reject-errors
-		};
-
-		function on_abort(): void {
-			fail(signal!.reason);
-		}
-
-		if (signal?.aborted) {
-			fail(signal.reason);
-			return;
-		}
-		signal?.addEventListener('abort', on_abort);
-
-		const run_next = (): void => {
-			if (rejected) return;
-
-			// Spawn workers up to concurrency limit
-			while (active_count < concurrency) {
-				const next = iterator.next();
-				if (next.done) {
-					if (active_count === 0) done();
-					return;
-				}
-				const index = next_index++;
-				const item = next.value;
-				active_count++;
-
-				new Promise<R>((r) => r(fn(item, index)))
-					.then((result) => {
-						if (rejected) return;
-						results[index] = result;
-						active_count--;
-						run_next();
-					})
-					.catch(fail);
-			}
-		};
-
-		run_next();
+	await run_concurrent(items, concurrency, fn, signal, (value, index) => {
+		results[index] = value;
 	});
+	return results;
 };
 
 /**
@@ -203,6 +156,8 @@ export const map_concurrent = async <T, R>(
  * and in-flight items are settled as rejected with the abort reason. Items not yet started
  * are left out, so the array can be shorter than the input, and is empty when the signal
  * was already aborted.
+ *
+ * An error thrown by `items` itself, as by a generator, rejects.
  *
  * @throws Error if `concurrency` isn't at least 1
  *
@@ -232,9 +187,9 @@ export const map_concurrent_settled = async <T, R>(
 	const iterator = items[Symbol.iterator]();
 	let next_index = 0;
 	let active_count = 0;
-	let aborted = false;
+	let ended = false;
 
-	return new Promise((resolve) => {
+	return new Promise((resolve, reject) => {
 		const cleanup = signal ? () => signal.removeEventListener('abort', on_abort) : undefined;
 
 		const done = (): void => {
@@ -243,9 +198,10 @@ export const map_concurrent_settled = async <T, R>(
 		};
 
 		function on_abort(): void {
-			if (aborted) return;
-			aborted = true;
+			if (ended) return;
+			ended = true;
 			cleanup?.();
+			close_iterator(iterator);
 			// Settle in-flight items as rejected with the abort reason
 			const reason: unknown = signal!.reason;
 			for (let i = 0; i < next_index; i++) {
@@ -263,11 +219,22 @@ export const map_concurrent_settled = async <T, R>(
 		signal?.addEventListener('abort', on_abort);
 
 		const run_next = (): void => {
-			if (aborted) return;
-
-			// Spawn workers up to concurrency limit
 			while (active_count < concurrency) {
-				const next = iterator.next();
+				if (ended) return; // `fn` can end the run before it returns, by aborting the signal
+				let next;
+				try {
+					next = iterator.next();
+				} catch (error) {
+					if (ended) return;
+					ended = true;
+					cleanup?.();
+					reject(error); // eslint-disable-line @typescript-eslint/prefer-promise-reject-errors
+					return;
+				}
+				if (ended) {
+					close_iterator(iterator); // `items` aborted the signal, and can't be closed while it runs
+					return;
+				}
 				if (next.done) {
 					if (active_count === 0) done();
 					return;
@@ -278,13 +245,13 @@ export const map_concurrent_settled = async <T, R>(
 
 				new Promise<R>((r) => r(fn(item, index)))
 					.then((value) => {
-						if (!aborted) results[index] = { status: 'fulfilled', value };
+						if (!ended) results[index] = { status: 'fulfilled', value };
 					})
 					.catch((reason: unknown) => {
-						if (!aborted) results[index] = { status: 'rejected', reason };
+						if (!ended) results[index] = { status: 'rejected', reason };
 					})
 					.finally(() => {
-						if (aborted) return;
+						if (ended) return;
 						active_count--;
 						run_next();
 					});

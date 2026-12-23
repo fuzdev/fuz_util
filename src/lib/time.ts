@@ -135,7 +135,7 @@ export const time_format = (ns: number, unit: TimeUnit, decimals: number = 2): s
 
 /**
  * Formats nanoseconds in the largest unit in which the value is at least 1, and in `ns` below
- * that. A negative value is always in `ns`, however large.
+ * that. The sign doesn't affect the unit.
  *
  * @example
  * ```ts
@@ -148,12 +148,12 @@ export const time_format = (ns: number, unit: TimeUnit, decimals: number = 2): s
 export const time_format_adaptive = (ns: number, decimals: number = 2): string => {
 	if (!isFinite(ns)) return String(ns);
 
-	// Choose unit based on magnitude
-	if (ns < 1_000) {
+	const magnitude = Math.abs(ns);
+	if (magnitude < 1_000) {
 		return time_format(ns, 'ns', decimals);
-	} else if (ns < 1_000_000) {
+	} else if (magnitude < 1_000_000) {
 		return time_format(ns, 'us', decimals);
-	} else if (ns < 1_000_000_000) {
+	} else if (magnitude < 1_000_000_000) {
 		return time_format(ns, 'ms', decimals);
 	} else {
 		return time_format(ns, 's', decimals);

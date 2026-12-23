@@ -1,0 +1,96 @@
+import { test, assert, describe, vi, beforeEach, afterEach } from 'vitest';
+
+import { debounce } from '#lib/debounce.ts';
+import { wait } from '#lib/async.ts';
+import { assert_rejects } from '#lib/testing.ts';
+
+describe('debounce', () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	test('runs once calls have stopped for `delay`, with the last arguments', async () => {
+		const cb = vi.fn<(name: string) => void>();
+		const fn = debounce(cb, { delay: 10 });
+		const first = fn('a');
+		await vi.advanceTimersByTimeAsync(9);
+		assert.strictEqual(fn('b'), first); // restarts the wait
+		await vi.advanceTimersByTimeAsync(9);
+		assert.deepStrictEqual(cb.mock.calls, []);
+		await vi.advanceTimersByTimeAsync(1);
+		assert.deepStrictEqual(cb.mock.calls, [['b']]);
+		await first;
+
+		const second = fn('c');
+		assert.notStrictEqual(second, first);
+		await vi.advanceTimersByTimeAsync(10);
+		await second;
+		assert.deepStrictEqual(cb.mock.calls, [['b'], ['c']]);
+	});
+
+	test('settles as `cb` does, and later calls run after a rejection', async () => {
+		const outcomes = [() => Promise.reject(new Error('broke')), () => wait(5)];
+		const fn = debounce(() => outcomes.shift()!(), { delay: 10 });
+		const rejected = assert_rejects(() => fn(), /broke/);
+		await vi.advanceTimersByTimeAsync(10);
+		await rejected;
+
+		let settled = false;
+		void fn().then(() => (settled = true));
+		await vi.advanceTimersByTimeAsync(10); // `cb` is running
+		assert.strictEqual(settled, false);
+		await vi.advanceTimersByTimeAsync(5);
+		assert.strictEqual(settled, true);
+	});
+
+	test('rejects when `cb` throws before returning', async () => {
+		const fn = debounce(
+			() => {
+				throw new Error('sync');
+			},
+			{ delay: 10 }
+		);
+		const rejected = assert_rejects(() => fn(), /sync/);
+		await vi.advanceTimersByTimeAsync(10);
+		await rejected;
+	});
+
+	test('a call made while `cb` runs starts a wait of its own, and can overlap it', async () => {
+		const log: Array<string> = [];
+		const fn = debounce(
+			async (name: string) => {
+				log.push(name + '_run');
+				await wait(100);
+				log.push(name + '_done');
+			},
+			{ delay: 10 }
+		);
+		const first = fn('a');
+		await vi.advanceTimersByTimeAsync(10);
+		const second = fn('b');
+		assert.notStrictEqual(second, first);
+		await vi.advanceTimersByTimeAsync(110);
+		assert.deepStrictEqual(log, ['a_run', 'b_run', 'a_done', 'b_done']);
+	});
+
+	test('`cancel` drops the waiting call and resolves its promise', async () => {
+		const cb = vi.fn();
+		const fn = debounce(cb, { delay: 10 });
+		fn.cancel(); // nothing waits
+		const cancelled = fn();
+		fn.cancel();
+		await cancelled;
+		assert.notStrictEqual(fn(), cancelled);
+		fn.cancel();
+		await vi.advanceTimersByTimeAsync(100);
+		assert.deepStrictEqual(cb.mock.calls, []);
+
+		void fn();
+		await vi.advanceTimersByTimeAsync(10);
+		assert.strictEqual(cb.mock.calls.length, 1);
+	});
+});

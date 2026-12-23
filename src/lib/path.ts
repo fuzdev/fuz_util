@@ -9,6 +9,8 @@
 
 import type { Flavored } from '@fuzdev/fuz_schema/schema.ts';
 
+import { reset_regexp } from './regexp.ts';
+
 /** An absolute path on the filesystem. Named "id" to be consistent with Rollup. */
 export type PathId = Flavored<string, 'PathId'>;
 
@@ -312,8 +314,8 @@ export const parse_path_pieces = (raw_path: string): Array<PathPiece> => {
 /**
  * Whether `filename` matches any pattern of `exclude`. A missing or empty `filename` matches none.
  *
- * @param exclude - a string matches as a substring, and a `RegExp` by its `test`. One with the
- * `g` or `y` flag keeps its position between calls, so it can miss a path it matched before.
+ * @param exclude - a string matches as a substring, and a `RegExp` by its `test` from the start of
+ * `filename`, whatever its flags
  */
 export const should_exclude_path = (
 	filename: string | undefined,
@@ -321,7 +323,7 @@ export const should_exclude_path = (
 ): boolean => {
 	if (!filename || exclude.length === 0) return false;
 	return exclude.some((pattern) =>
-		typeof pattern === 'string' ? filename.includes(pattern) : pattern.test(filename)
+		typeof pattern === 'string' ? filename.includes(pattern) : reset_regexp(pattern).test(filename)
 	);
 };
 

@@ -36,14 +36,14 @@ export class Timings {
 	 * While `key` is still running, another start of it is recorded as `key_2`, then `key_3`. Once it
 	 * has stopped, starting it again replaces its recorded time.
 	 *
-	 * Call the returned function once: a second call returns 0, or stops a later start of the same
-	 * key.
+	 * Only the first call of the returned function stops anything. Another returns 0.
 	 */
 	start(key: TimingsKey, decimals = this.decimals): () => number {
 		const final_key = this.#next_key(key);
-		this.#stopwatches.set(final_key, create_stopwatch(decimals));
+		const stopwatch = create_stopwatch(decimals);
+		this.#stopwatches.set(final_key, stopwatch);
 		this.#timings.set(final_key, undefined); // initializing to preserve order
-		return () => this.#stop(final_key);
+		return () => this.#stop(final_key, stopwatch);
 	}
 
 	#next_key(key: TimingsKey): TimingsKey {
@@ -55,9 +55,9 @@ export class Timings {
 		}
 	}
 
-	#stop(key: TimingsKey): number {
-		const stopwatch = this.#stopwatches.get(key);
-		if (!stopwatch) return 0; // TODO maybe warn?
+	#stop(key: TimingsKey, stopwatch: Stopwatch): number {
+		// already stopped, and maybe started again since
+		if (this.#stopwatches.get(key) !== stopwatch) return 0; // TODO maybe warn?
 		this.#stopwatches.delete(key);
 		const timing = stopwatch();
 		this.#timings.set(key, timing);
@@ -78,14 +78,12 @@ export class Timings {
 
 	/**
 	 * Adds the times in `timings` to these, summing those with the same key. A key still running in
-	 * `timings` erases the time recorded for it here.
+	 * `timings` adds nothing to a time recorded here.
 	 */
 	merge(timings: Timings): void {
 		for (const [key, timing] of timings.entries()) {
-			this.#timings.set(
-				key,
-				timing === undefined ? undefined : (this.#timings.get(key) ?? 0) + timing
-			);
+			const existing = this.#timings.get(key);
+			this.#timings.set(key, timing === undefined ? existing : (existing ?? 0) + timing);
 		}
 	}
 

@@ -73,3 +73,11 @@ describe('format_number', () => {
 		assert.strictEqual(format_number(-1000), '-1,000.00');
 	});
 });
+
+test('format_number groups the integer part alone', () => {
+	assert.strictEqual(format_number(0.12345, 5), '0.12345');
+	assert.strictEqual(format_number(-1234567.12345, 5), '-1,234,567.12345');
+	assert.strictEqual(format_number(1234, 0), '1,234');
+	assert.strictEqual(format_number(Infinity), 'Infinity');
+	assert.strictEqual(format_number(NaN), 'NaN');
+});

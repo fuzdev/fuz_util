@@ -1,7 +1,7 @@
 import { test, assert, describe, vi, afterEach } from 'vitest';
 
 import { throttle } from '#lib/throttle.ts';
-import { wait, create_deferred, type Deferred } from '#lib/async.ts';
+import { wait } from '#lib/async.ts';
 import { assert_rejects } from '#lib/testing.ts';
 
 test('throttles calls to a function', async () => {
@@ -207,10 +207,10 @@ test("throttles calls to a function with when='leading'", async () => {
  */
 const create_gated_callback = () => {
 	const log: Array<string> = [];
-	const gates: Map<string, Deferred<void>> = new Map();
+	const gates: Map<string, PromiseWithResolvers<void>> = new Map();
 	const cb = async (name: string): Promise<void> => {
 		log.push(name + '_run');
-		const gate = create_deferred<void>();
+		const gate = Promise.withResolvers<void>();
 		gates.set(name, gate);
 		try {
 			await gate.promise;
@@ -220,7 +220,7 @@ const create_gated_callback = () => {
 		}
 		log.push(name + '_done');
 	};
-	const gate = (name: string): Deferred<void> => {
+	const gate = (name: string): PromiseWithResolvers<void> => {
 		const found = gates.get(name);
 		assert.ok(found, `expected a running call named '${name}'`);
 		return found;
@@ -313,6 +313,119 @@ describe('throttle with fake timers', () => {
 		await promise_c;
 	});
 
+	/** Runs calls that each take 5ms, and returns when each started. */
+	const run_starts = async (
+		when: 'both' | 'leading' | 'trailing',
+		calls: Array<[at: number, name: string]>
+	): Promise<Array<string>> => {
+		vi.useFakeTimers();
+		const begun = performance.now();
+		const starts: Array<string> = [];
+		const fn = throttle(
+			async (name: string) => {
+				starts.push(`${name} at ${performance.now() - begun}`);
+				await wait(5);
+			},
+			{ delay: 10, when }
+		);
+		for (const [at, name] of calls) setTimeout(() => void fn(name), at);
+		await vi.advanceTimersByTimeAsync(1000);
+		return starts;
+	};
+
+	const spacing_cases: Array<
+		[when: 'both' | 'leading' | 'trailing', calls: Array<[number, string]>, starts: Array<string>]
+	> = [
+		// `c` is made as the queued call comes due, and before its timer fires
+		[
+			'both',
+			[
+				[0, 'a'],
+				[2, 'b'],
+				[15, 'c']
+			],
+			['a at 0', 'c at 15']
+		],
+		// `a` settles at 5, so `cb` is free at 15
+		[
+			'both',
+			[
+				[0, 'a'],
+				[6, 'b'],
+				[14, 'c']
+			],
+			['a at 0', 'c at 15']
+		],
+		[
+			'both',
+			[
+				[0, 'a'],
+				[2, 'b']
+			],
+			['a at 0', 'b at 15']
+		],
+		[
+			'both',
+			[
+				[0, 'a'],
+				[15, 'b']
+			],
+			['a at 0', 'b at 15']
+		],
+		[
+			'both',
+			[
+				[0, 'a'],
+				[100, 'b']
+			],
+			['a at 0', 'b at 100']
+		],
+		[
+			'leading',
+			[
+				[0, 'a'],
+				[2, 'b'],
+				[14, 'c'],
+				[16, 'd']
+			],
+			['a at 0', 'd at 16']
+		],
+		// `b` runs from 10 to 15, so a call made while it runs waits until 25
+		[
+			'trailing',
+			[
+				[0, 'a'],
+				[9, 'b'],
+				[11, 'c']
+			],
+			['b at 10', 'c at 25']
+		],
+		[
+			'trailing',
+			[
+				[0, 'a'],
+				[100, 'b']
+			],
+			['a at 10', 'b at 110']
+		]
+	];
+	test.each(spacing_cases)(
+		"keeps `delay` between calls with when='%s' for %j",
+		async (when, calls, starts) => {
+			assert.deepStrictEqual(await run_starts(when, calls), starts);
+		}
+	);
+
+	test("a call dropped in the delay returns the last promise with when='leading'", async () => {
+		vi.useFakeTimers();
+		const fn = throttle(() => Promise.resolve(), { delay: 10, when: 'leading' });
+		const first = fn();
+		await first;
+		assert.strictEqual(fn(), first);
+		await vi.advanceTimersByTimeAsync(10);
+		assert.notStrictEqual(fn(), first);
+	});
+
 	describe.each(['both', 'trailing'] as const)(
 		"a rejected trailing call with when='%s'",
 		(when) => {
@@ -360,4 +473,98 @@ test('a rejected leading call rejects only its own promise', async () => {
 	// an unhandled rejection from the throttle's own bookkeeping fails the run
 	await assert_rejects(() => fn('a'), /a failed/);
 	await assert_rejects(() => fn('b'), /b failed/);
+});
+
+test('a call that `cb` makes before its first `await` is queued', async () => {
+	let running = 0;
+	let most = 0;
+	let calls = 0;
+	const fn = throttle(async () => {
+		most = Math.max(most, ++running);
+		if (++calls < 3) void fn();
+		await wait();
+		running--;
+	});
+	await fn();
+	await vi.waitFor(() => assert.strictEqual(calls, 3));
+	assert.strictEqual(most, 1);
+});
+
+test('a call after `cb` throws before returning a promise still runs', async () => {
+	let calls = 0;
+	const fn = throttle((): Promise<void> => {
+		if (++calls === 1) throw new Error('sync');
+		return Promise.resolve();
+	});
+	assert.throws(() => fn(), 'sync');
+	await fn();
+	assert.strictEqual(calls, 2);
+});
+
+test('waits out the rest of `delay` when a timer fires early', async () => {
+	vi.useFakeTimers();
+	try {
+		const now = performance.now.bind(performance);
+		let early = 0;
+		vi.spyOn(performance, 'now').mockImplementation(() => now() - early);
+		const runs: Array<number> = [];
+		const fn = throttle(
+			() => {
+				runs.push(performance.now());
+				return Promise.resolve();
+			},
+			{ delay: 10 }
+		);
+		await fn();
+		void fn();
+		early = 0.5; // the clock now reads less than the timer waited
+		await vi.advanceTimersByTimeAsync(10);
+		assert.strictEqual(runs.length, 1);
+		await vi.advanceTimersByTimeAsync(1);
+		assert.strictEqual(runs.length, 2);
+		assert.isAtLeast(runs[1]! - runs[0]!, 10);
+	} finally {
+		vi.restoreAllMocks();
+		vi.useRealTimers();
+	}
+});
+
+test('a `cb` that returns no promise throws each time, and never sticks', () => {
+	const fn = throttle((() => {}) as unknown as () => Promise<void>);
+	assert.throws(() => fn(), TypeError);
+	assert.throws(() => fn(), TypeError);
+});
+
+test("a call dropped after `cb` throws still settles with when='leading'", async () => {
+	const fn = throttle(
+		(): Promise<void> => {
+			throw new Error('sync');
+		},
+		{ delay: 1000, when: 'leading' }
+	);
+	assert.throws(() => fn(), 'sync');
+	await fn();
+});
+
+test('the rejection of a call nobody handles surfaces, though another is queued', async () => {
+	const unhandled: Array<unknown> = [];
+	const listeners = process.listeners('unhandledRejection');
+	process.removeAllListeners('unhandledRejection');
+	process.on('unhandledRejection', (reason) => unhandled.push(reason));
+	try {
+		const error = new Error('first');
+		const first = Promise.withResolvers<void>();
+		const calls = [first.promise, Promise.resolve()];
+		const fn = throttle(() => calls.shift()!);
+		void fn();
+		const queued = fn();
+		await wait(5); // the queued call is now waiting on the first
+		first.reject(error);
+		await queued;
+		await wait();
+		assert.deepStrictEqual(unhandled, [error]);
+	} finally {
+		process.removeAllListeners('unhandledRejection');
+		for (const listener of listeners) process.on('unhandledRejection', listener);
+	}
 });

@@ -89,13 +89,14 @@ fuz_util is a **foundational utility library**:
 
 ### Async and timing
 
-- `async.ts` - async utilities (wait, concurrent operations, Deferred pattern)
+- `async.ts` - async utilities (wait, concurrent operations)
 - `time.ts` - high-resolution timing, measurement, and formatting
-- `throttle.ts` - throttle with configurable edge behavior
+- `throttle.ts` - merges fast calls into spaced ones, with configurable edges
+- `debounce.ts` - runs once calls have stopped, with `cancel`
 - `timings.ts` - performance timing
 
 Key exports: `map_concurrent`, `each_concurrent` (concurrency-limited async),
-`create_deferred` (Deferred pattern), `throttle` with `when` option
+`throttle` with `when` option
 ('leading' | 'trailing' | 'both').
 
 ### Benchmarking
@@ -187,8 +188,9 @@ See `docs/benchmark.md` for full documentation.
 
 - `testing.ts` - shared vitest assertions (`assert_property` for narrowing
   discriminated unions by a literal property value, `assert_rejects` for async
-  rejection matching, `create_mock_logger` for a `Logger`-compatible `vi.fn()`
-  mock with per-level call tracking). Only depends on vitest.
+  rejection matching). Only depends on vitest, an optional peer.
+- `recording_logger.ts` - `RecordingLogger`, a `Logger` that keeps what's logged
+  for a test to read, children's included
 
 ### Svelte preprocessor utilities
 

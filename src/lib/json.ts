@@ -52,7 +52,7 @@ export const json_embed = <T>(data: T, stringify: (data: T) => string = JSON.str
 export const json_stringify_deterministic = (value: unknown): string =>
 	JSON.stringify(value, (_key, val) => {
 		if (val !== null && typeof val === 'object' && !Array.isArray(val)) {
-			const sorted: Record<string, unknown> = {};
+			const sorted: Record<string, unknown> = Object.create(null); // so `__proto__` is a key like any other
 			const keys = Object.keys(val).sort();
 			for (const k of keys) {
 				sorted[k] = val[k];

@@ -4,6 +4,7 @@ import type { Flavored } from '@fuzdev/fuz_schema/schema.ts';
 import type { Logger } from './log.ts';
 import type { Result } from './result.ts';
 import { json_stringify_deterministic } from './json.ts';
+import { hash_sha256 } from './hash.ts';
 
 const DEFAULT_GITHUB_API_ACCEPT_HEADER = 'application/vnd.github+json';
 const DEFAULT_GITHUB_API_VERSION_HEADER = '2022-11-28';
@@ -22,8 +23,8 @@ export interface FetchValueOptions<TValue, TParams = undefined> {
 	params?: TParams;
 	/**
 	 * Maps the response's body to the returned `value`. The body is decoded as JSON, or as text
-	 * when the response has a content type that isn't JSON. A cached value is stored parsed, so
-	 * `parse` isn't called for it.
+	 * when the response has a content type that isn't JSON. It's `undefined` for a `HEAD`, a 204 and
+	 * a 205, which have none. A cached value is stored parsed, so `parse` isn't called for it.
 	 */
 	parse?: (v: any) => TValue;
 	/** Sent as a `Bearer` token in the `authorization` header. */
@@ -31,9 +32,14 @@ export interface FetchValueOptions<TValue, TParams = undefined> {
 	/**
 	 * Holds the values of successful responses, for the caller to keep and share between calls.
 	 *
-	 * The key is only the method, the URL, and `params` (`to_fetch_value_cache_key`). Requests
-	 * that differ in anything else, such as `token`, `parse`, `request.body`, or
-	 * `request.headers`, share an entry, so give them separate caches.
+	 * The key is the method, the URL, `params`, and a hash of `token` and `request.headers`
+	 * (`to_fetch_value_cache_key`), so requests with different ones never share an entry. Requests
+	 * that differ in anything else, such as `parse`, `request.body`, or credentials that a browser or
+	 * your `fetch` adds, do share one, so give them separate caches. A header that changes with every
+	 * request, such as a request id, means the cache is never used.
+	 *
+	 * The hash needs `crypto.subtle`, so in a browser a request with a `token` or headers rejects
+	 * unless the page is a secure context, such as HTTPS or localhost.
 	 */
 	cache?: FetchValueCache | null;
 	/**
@@ -75,13 +81,18 @@ export const fetch_value = async <TValue = any, TParams = undefined>(
 	const url_obj = typeof url === 'string' ? new URL(url) : url;
 	const url_str = url_obj.href;
 
-	const method = request?.method ?? (params ? 'POST' : 'GET');
+	const method = request?.method?.toUpperCase() ?? (params ? 'POST' : 'GET');
+
+	const headers = new Headers(request?.headers);
+	if (token && !headers.has('authorization')) {
+		headers.set('authorization', 'Bearer ' + token);
+	}
 
 	// local cache?
 	let cached;
 	let key;
 	if (cache) {
-		key = to_fetch_value_cache_key(url_str, params, method);
+		key = await to_fetch_value_cache_key(url_str, params, method, headers);
 		cached = cache.get(key);
 		if (return_early_from_cache && cached) {
 			log?.info('[fetch_value] cached locally and returning early', url_str);
@@ -93,7 +104,6 @@ export const fetch_value = async <TValue = any, TParams = undefined>(
 	const body =
 		request?.body ?? (method === 'GET' || method === 'HEAD' ? null : JSON.stringify(params ?? {}));
 
-	const headers = new Headers(request?.headers);
 	if (!headers.has('accept')) {
 		headers.set(
 			'accept',
@@ -106,11 +116,9 @@ export const fetch_value = async <TValue = any, TParams = undefined>(
 	) {
 		headers.set('x-github-api-version', DEFAULT_GITHUB_API_VERSION_HEADER);
 	}
-	if (body && !headers.has('content-type')) {
+	// `Request` sets the type of a form or a blob itself, a form's with its boundary
+	if (typeof body === 'string' && !headers.has('content-type')) {
 		headers.set('content-type', 'application/json');
-	}
-	if (token && !headers.has('authorization')) {
-		headers.set('authorization', 'Bearer ' + token);
 	}
 	const etag = cached?.etag;
 	if (etag && !headers.has('if-none-match')) {
@@ -148,8 +156,11 @@ export const fetch_value = async <TValue = any, TParams = undefined>(
 	}
 
 	const content_type = res.headers.get('content-type');
+	const has_body = method !== 'HEAD' && res.status !== 204 && res.status !== 205;
 
-	const fetched = await (!content_type || content_type.includes('json') ? res.json() : res.text()); // TODO hacky
+	const fetched = has_body
+		? await (!content_type || content_type.includes('json') ? res.json() : res.text()) // TODO hacky
+		: undefined;
 
 	const parsed = parse ? parse(fetched) : fetched;
 	log?.debug('[fetch_value] fetched json', url, parsed);
@@ -181,11 +192,19 @@ const to_cached_headers = (cached: FetchValueCacheItem): Headers => {
 	return headers;
 };
 
-const print_headers = (headers: Headers): Record<string, string> => {
-	const h = Object.fromEntries(headers.entries());
-	if (h.authorization) h.authorization = '[REDACTED]';
-	return h;
-};
+/** The headers whose values are safe to log. Any other can hold a credential, such as `x-api-key`. */
+const LOGGED_HEADERS: ReadonlySet<string> = new Set([
+	'accept',
+	'content-type',
+	'if-modified-since',
+	'if-none-match',
+	'x-github-api-version'
+]);
+
+const print_headers = (headers: Headers): Record<string, string> =>
+	Object.fromEntries(
+		Array.from(headers, ([k, v]) => [k, LOGGED_HEADERS.has(k) ? v : '[REDACTED]'])
+	);
 
 const print_ratelimit_headers = (headers: Headers): string => {
 	const limit = headers.get('x-ratelimit-limit');
@@ -224,14 +243,25 @@ export type FetchValueCache = Map<string, FetchValueCacheItem>;
 
 const KEY_SEPARATOR = '::';
 
-export const to_fetch_value_cache_key = (
+/**
+ * The key `fetch_value` caches a response by.
+ *
+ * @param headers - the caller's own headers and token, which go in as a SHA-256 hash, so a saved cache
+ * doesn't hold them. The URL and `params` go in as they are.
+ */
+export const to_fetch_value_cache_key = async (
 	url: string,
 	params: any,
-	method: string
-): FetchValueCacheKey => {
+	method: string,
+	headers?: Headers
+): Promise<FetchValueCacheKey> => {
 	let key = method + KEY_SEPARATOR + url;
 	if (params != null) {
 		key += KEY_SEPARATOR + json_stringify_deterministic(params);
+	}
+	const entries = headers && Array.from(headers); // sorted by name, and lowercased
+	if (entries?.length) {
+		key += KEY_SEPARATOR + 'headers:' + (await hash_sha256(JSON.stringify(entries)));
 	}
 	return key;
 };

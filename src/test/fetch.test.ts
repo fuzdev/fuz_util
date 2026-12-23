@@ -24,9 +24,9 @@ test('a cache survives `serialize_cache` and `deserialize_cache`', () => {
 	assert.deepEqual(deserialized, cache);
 });
 
-test('a GET without params survives `serialize_cache` and `deserialize_cache`', () => {
+test('a GET without params survives `serialize_cache` and `deserialize_cache`', async () => {
 	const url = 'https://api.github.com/repos/fuzdev/fuz_util/pulls';
-	const key = to_fetch_value_cache_key(url, undefined, 'GET');
+	const key = await to_fetch_value_cache_key(url, undefined, 'GET');
 	const get_item: FetchValueCacheItem = {
 		key,
 		url,

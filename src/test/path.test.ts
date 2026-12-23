@@ -120,3 +120,9 @@ test('slugify', () => {
 		'aaaaaabcccddeeeeeeeegiiiiinnoooooorrsstuuuuuyyzaaaaaabcccddeeeeeeeegiiiiinnooooooorrssstuuuuuyyz'
 	);
 });
+
+test.each(['g', 'y'])('should_exclude_path matches the same with a `%s` flag each time', (flag) => {
+	const exclude = [new RegExp('foo', flag)];
+	assert.ok(should_exclude_path('foo.ts', exclude));
+	assert.ok(should_exclude_path('foo.ts', exclude));
+});

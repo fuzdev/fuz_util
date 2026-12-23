@@ -1,6 +1,6 @@
 /**
  * Whether an element is a `textarea`, an `input` of any type but `hidden`, checkboxes and buttons
- * included, or has `contenteditable` set to true on the element itself. For content inside a
+ * included, or has `contenteditable` turned on by the element itself. For content inside a
  * `contenteditable` element, see `inside_editable`.
  */
 export const is_editable = (el: any): boolean => {
@@ -9,10 +9,14 @@ export const is_editable = (el: any): boolean => {
 	return (
 		(tagName === 'INPUT' && el.type !== 'hidden') ||
 		tagName === 'TEXTAREA' ||
-		el.contentEditable === 'true' ||
-		el.contentEditable === '' // Some browsers treat empty string as `'true'`
+		is_content_editable(el)
 	);
 };
+
+const is_content_editable = (el: any): boolean =>
+	el.contentEditable === 'true' ||
+	el.contentEditable === 'plaintext-only' ||
+	el.contentEditable === ''; // Some browsers treat empty string as `'true'`
 
 /**
  * Whether an element is in editable content, by the nearest `contenteditable` attribute on it or an
@@ -26,7 +30,7 @@ export const inside_editable = (el: Element): boolean => {
 /**
  * Whether an element is one that people interact with, judged by its tag and attributes: a button,
  * link, form control, `audio` or `video`, or any element with a `tabindex` other than -1,
- * `contenteditable` set to true, `draggable="true"`, or a role of `button`, `link`, `menuitem`, `option`,
+ * `contenteditable` turned on, `draggable="true"`, or a role of `button`, `link`, `menuitem`, `option`,
  * `switch` or `tab`. Other roles, such as `checkbox`, don't count, and a disabled button does.
  */
 export const is_interactive = (el: any): boolean => {
@@ -55,8 +59,7 @@ export const is_interactive = (el: any): boolean => {
 				role === 'switch' ||
 				role === 'tab')) ||
 		(el.hasAttribute?.('tabindex') && el.getAttribute('tabindex') !== '-1') ||
-		el.contentEditable === 'true' ||
-		el.contentEditable === '' ||
+		is_content_editable(el) ||
 		el.getAttribute?.('draggable') === 'true'
 	);
 };
@@ -112,8 +115,8 @@ export const handle_target_value =
 export const is_iframed = (): boolean => {
 	if (typeof window === 'undefined') return false;
 	try {
-		return window.self !== window.top; // some browsers may throw here due to the same origin policy
+		return window.self !== window.top;
 	} catch (_err) {
-		return false;
+		return true; // a refused read means there's another page above this one
 	}
 };

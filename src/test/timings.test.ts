@@ -1,4 +1,4 @@
-import { describe, test, assert } from 'vitest';
+import { describe, test, assert, vi } from 'vitest';
 
 import { create_stopwatch, Timings } from '#lib/timings.ts';
 
@@ -97,4 +97,44 @@ describe('Timings', () => {
 		assert.isNumber(entries[0]![1]);
 		assert.isNumber(entries[1]![1]);
 	});
+});
+
+describe('stops and merges that come late', () => {
+	test('an old stop function leaves a later start of its key running', () => {
+		const timings = new Timings();
+		const stop_first = timings.start('a');
+		stop_first();
+		const stop_second = timings.start('a');
+		assert.strictEqual(stop_first(), 0);
+		assert.deepStrictEqual([...timings.entries()], [['a', undefined]]);
+		stop_second();
+		assert.isNumber([...timings.entries()][0]![1]);
+	});
+
+	test('merging a running key keeps the time recorded for it', () => {
+		const recorded = new Timings();
+		recorded.start('a')();
+		const before = [...recorded.entries()];
+		const running = new Timings();
+		running.start('a');
+		recorded.merge(running);
+		assert.isNumber(before[0]![1]);
+		assert.deepStrictEqual([...recorded.entries()], before);
+	});
+});
+
+test('a stopwatch starts over only when `reset` is true', () => {
+	const now = vi.spyOn(performance, 'now');
+	try {
+		now.mockReturnValueOnce(0);
+		const stopwatch = create_stopwatch();
+		now.mockReturnValueOnce(10);
+		assert.strictEqual(stopwatch(), 10);
+		now.mockReturnValueOnce(15);
+		assert.strictEqual(stopwatch(true), 15);
+		now.mockReturnValueOnce(18);
+		assert.strictEqual(stopwatch(), 3);
+	} finally {
+		now.mockRestore();
+	}
 });

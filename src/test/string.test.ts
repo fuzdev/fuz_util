@@ -634,3 +634,13 @@ describe('string_is_binary', () => {
 		assert.isTrue(string_is_binary(content));
 	});
 });
+
+test('truncate returns a string that fits, even when the suffix would not', () => {
+	assert.strictEqual(truncate('hi', 2), 'hi');
+	assert.strictEqual(truncate('', 0), '');
+	assert.strictEqual(truncate('hiya', 2), '');
+});
+
+test('levenshtein_distance counts past 65,535', () => {
+	assert.strictEqual(levenshtein_distance('a'.repeat(70_000), 'b'), 70_000);
+});

@@ -1,89 +1,113 @@
-import { create_deferred, wait, type Deferred } from './async.ts';
-import { noop } from './function.ts';
 import { EMPTY_OBJECT } from './object.ts';
 
 export interface ThrottleOptions {
 	/**
-	 * The milliseconds a queued call waits, as `throttle` describes. It doesn't space out calls that
-	 * run at once.
+	 * The least time in milliseconds from when one call settles to when the next runs. With a `when` of
+	 * `'trailing'`, the first call of a window waits as long too.
 	 * @default 0
 	 */
 	delay?: number;
 	/**
-	 * Which calls run: `'leading'` only those made when none is running, `'trailing'` only queued
+	 * Which calls run: `'leading'` only those made when `cb` is free to run, `'trailing'` only queued
 	 * ones, and `'both'` either. `'trailing'` isn't a debounce: a new call doesn't restart the wait, so
-	 * steady calls still run `cb` once per wait.
+	 * steady calls still run `cb` once per wait. To wait for calls to stop, use `debounce`.
 	 * @default 'both'
 	 */
 	when?: 'both' | 'leading' | 'trailing';
 }
 
 /**
- * Wraps an async `cb` so that the calls made while one is running become a single later call, with
- * the arguments of the last.
+ * Wraps an async `cb` so that its calls never overlap, start at least `delay` after the last one
+ * settled, and are merged when they come faster than that.
  *
- * A call made when none is running or queued runs at once. So if `cb` settles before each next call,
- * nothing is throttled, whatever the `delay`. With a `when` of `'trailing'` such a call is queued
- * instead.
+ * A call made when `cb` is free to run, with none running and `delay` past, runs at once. Any other
+ * call is queued until `cb` is free. Calls made in the meantime replace its arguments, don't restart
+ * the wait, and return the same promise.
  *
- * Any other call is queued. A queued call runs `delay` after it was made, or, if another is still
- * running then, `delay` after that one settles. Calls made in the meantime replace its arguments,
- * don't restart the wait, and return the same promise. With a `when` of `'leading'` nothing is
- * queued: a call made while one is running is dropped, and returns the promise of the running one.
+ * With a `when` of `'trailing'` every call is queued, for at least `delay`. With `'leading'` none is:
+ * a call made when `cb` isn't free is dropped, and returns the promise of the last one that ran.
  *
- * A promise settles as its call of `cb` does. Later calls still run after a rejection.
+ * A promise settles as its call of `cb` does. Later calls still run after a rejection. A `cb` that
+ * awaits a call it makes to the throttled function never settles, since that call waits for it.
  */
 export const throttle = <T extends (...args: Array<any>) => Promise<void>>(
 	cb: T,
 	{ delay = 0, when = 'both' }: ThrottleOptions = EMPTY_OBJECT
 ): T => {
-	let pending_promise: Promise<void> | null = null;
-	let next_args: Array<any> | null = null;
-	let next_deferred: Deferred<void> | null = null;
+	let running = false;
+	/** When `cb` is next free to run, by `performance.now()`. */
+	let free_at = -Infinity;
+	/** The last call that ran. */
+	let last: Promise<void> | null = null;
+	let queued: { args: Array<any>; deferred: PromiseWithResolvers<void> } | null = null;
 
-	const defer = (args: Array<any>): Promise<void> => {
-		next_args = args;
-		if (!next_deferred) {
-			next_deferred = create_deferred<void>();
-			setTimeout(flush, delay);
+	const enqueue = (args: Array<any>): Promise<void> => {
+		if (queued) {
+			queued.args = args;
+		} else {
+			queued = { args, deferred: Promise.withResolvers() };
+			if (when === 'trailing') free_at = Math.max(free_at, performance.now() + delay);
+			// a running call schedules the flush when it settles
+			if (!running) schedule_flush();
 		}
-		return next_deferred.promise;
+		return queued.deferred.promise;
 	};
 
+	const schedule_flush = (): void => {
+		setTimeout(flush, Math.ceil(free_at - performance.now()));
+	};
+
+	/** Runs the queued call. Calls are all queued while one is, so nothing is running. */
 	const flush = async (): Promise<void> => {
-		// calls never overlap, so a call still running delays this one until it settles plus `delay`
-		if (pending_promise) {
-			await pending_promise.then(noop, noop);
-			await wait(delay);
+		if (performance.now() < free_at) {
+			schedule_flush(); // timers can fire a little early
+			return;
 		}
-		// take the queued call and clear it before calling,
-		// so a call made while this one runs opens a new window instead of being dropped
-		const args = next_args!;
-		const deferred = next_deferred!;
-		next_args = null;
-		next_deferred = null;
+		const { args, deferred } = queued!;
+		// cleared before calling, so a call made while this one runs is queued after it
+		queued = null;
 		try {
 			await call(args);
 		} catch (error) {
 			deferred.reject(error);
 			return;
 		}
-		deferred.resolve(); // resolve last to prevent synchronous call issues
+		deferred.resolve();
 	};
 
 	const call = (args: Array<any>): Promise<void> => {
-		const promise: Promise<void> = cb(...args).finally(() => {
-			if (pending_promise === promise) pending_promise = null;
-		});
-		pending_promise = promise;
-		return promise; // the one chain, so an unhandled rejection surfaces, unless a queued call is waiting on this one
+		const { promise, resolve, reject } = Promise.withResolvers<void>();
+		const finish = (): void => {
+			running = false;
+			free_at = performance.now() + delay;
+			if (queued) schedule_flush();
+		};
+		// set before `cb` runs, so a call it makes before its first `await` doesn't overlap it
+		running = true;
+		last = promise;
+		try {
+			// `then` is inside the `try` too, so a `cb` that returns no promise can't leave it running
+			cb(...args).then(
+				() => {
+					finish();
+					resolve();
+				},
+				(error) => {
+					finish();
+					reject(error);
+				}
+			);
+		} catch (error) {
+			finish();
+			resolve();
+			throw error;
+		}
+		return promise; // only the caller handles it, so an unhandled rejection surfaces
 	};
 
 	return ((...args) => {
-		if (pending_promise || next_deferred || when === 'trailing') {
-			return when === 'leading' ? pending_promise : defer(args); // `'leading'` drops a call made during another
-		} else {
-			return call(args);
-		}
+		const free = !running && !queued && performance.now() >= free_at;
+		if (free && when !== 'trailing') return call(args);
+		return when === 'leading' ? last! : enqueue(args);
 	}) as T;
 };

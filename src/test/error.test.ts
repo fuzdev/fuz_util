@@ -1,6 +1,6 @@
 import { test, assert } from 'vitest';
 
-import { UnreachableError, unreachable } from '#lib/error.ts';
+import { to_error_message, UnreachableError, unreachable } from '#lib/error.ts';
 
 const custom_message = 'Custom message';
 
@@ -50,4 +50,21 @@ test('unreachable helper requires never type parameter', () => {
 		// @ts-expect-error
 		unreachable('test');
 	});
+});
+
+test('UnreachableError takes any value, a symbol included', () => {
+	assert.strictEqual(
+		new UnreachableError(Symbol('a') as never).message,
+		'Unreachable case: Symbol(a)'
+	);
+});
+
+test('to_error_message', () => {
+	assert.strictEqual(to_error_message(new TypeError('broke')), 'broke');
+	assert.strictEqual(to_error_message(new Error('broke'), 'fallback'), 'broke');
+	assert.strictEqual(to_error_message('thrown text'), 'thrown text');
+	assert.strictEqual(to_error_message(null), 'null');
+	assert.strictEqual(to_error_message({ message: 'not an error' }), '[object Object]');
+	assert.strictEqual(to_error_message(null, 'fallback'), 'fallback');
+	assert.strictEqual(to_error_message(null, ''), '');
 });

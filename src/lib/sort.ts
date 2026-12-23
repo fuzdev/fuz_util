@@ -6,8 +6,7 @@ export interface Sortable {
 
 /**
  * The sorted items, or what stopped the sort. `cycle` is set only when that was a cycle, and is
- * usually its path, with the first id repeated at the end. When the first item that couldn't be
- * sorted doesn't lead into the cycle, `cycle` and the message list every unsorted item instead.
+ * its path, with the first id repeated at the end.
  */
 export type TopologicalSortResult<T extends Sortable> =
 	{ ok: true; sorted: Array<T> } | { ok: false; error: string; cycle?: Array<string> };
@@ -98,52 +97,37 @@ export const topological_sort = <T extends Sortable>(
 };
 
 /**
- * The path of a cycle that the first of `unvisited` leads into, with the first id repeated at the
- * end. Returns `unvisited` itself when that item leads into none, as when the cycle depends on it.
+ * The path of the first cycle that any of `unvisited` leads into, with its first id repeated at the
+ * end. `unvisited` must hold a whole cycle, as the ids that `topological_sort` couldn't place do.
  */
 const find_cycle = <T extends Sortable>(
 	item_map: Map<string, T>,
 	unvisited: Array<string>
 ): Array<string> => {
-	const unvisited_set = new Set(unvisited);
-
-	// DFS to find cycle
 	const path: Array<string> = [];
 	const in_path: Set<string> = new Set();
+	/** Every path from these is known to end, so each item is walked once. */
+	const finished: Set<string> = new Set();
 
-	const dfs = (id: string): boolean => {
-		if (in_path.has(id)) {
-			path.push(id);
-			return true;
-		}
-		if (!unvisited_set.has(id)) return false;
+	const dfs = (id: string): Array<string> | null => {
+		if (in_path.has(id)) return [...path.slice(path.indexOf(id)), id];
+		if (finished.has(id)) return null;
 
 		in_path.add(id);
 		path.push(id);
-
-		const item = item_map.get(id);
-		const deps = item?.depends_on ?? [];
-		for (const dep of deps) {
-			if (dfs(dep)) return true;
+		for (const dep of item_map.get(id)!.depends_on ?? []) {
+			const cycle = dfs(dep);
+			if (cycle) return cycle;
 		}
-
 		in_path.delete(id);
 		path.pop();
-		return false;
+		finished.add(id);
+		return null;
 	};
 
-	if (unvisited.length > 0) {
-		dfs(unvisited[0]!);
+	for (const id of unvisited) {
+		const cycle = dfs(id);
+		if (cycle) return cycle;
 	}
-
-	// Extract just the cycle portion
-	if (path.length > 0) {
-		const last = path[path.length - 1]!;
-		const cycle_start = path.indexOf(last);
-		if (cycle_start < path.length - 1) {
-			return path.slice(cycle_start);
-		}
-	}
-
-	return unvisited;
+	return unvisited; // unreachable when `unvisited` holds a cycle
 };

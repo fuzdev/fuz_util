@@ -251,3 +251,32 @@ test('time_format: formats with specific unit', () => {
 	assert.strictEqual(time_format(1_500_000_000, 's'), '1.50s');
 	assert.strictEqual(time_format(3_210_000_000, 's', 1), '3.2s');
 });
+
+test('time_format_adaptive: picks the unit whatever the sign', () => {
+	assert.strictEqual(time_format_adaptive(-1_500_000), '-1.50ms');
+	assert.strictEqual(time_format_adaptive(-5), '-5.00ns');
+});
+
+test('time formats: changes unit at exactly 1 of the next', () => {
+	const units = [
+		[1_000, 'us', '1.00μs'],
+		[1_000_000, 'ms', '1.00ms'],
+		[1_000_000_000, 's', '1.00s']
+	] as const;
+	for (const [ns, unit, text] of units) {
+		assert.strictEqual(time_unit_detect_best([ns]), unit);
+		assert.strictEqual(time_format_adaptive(ns), text);
+		assert.notStrictEqual(time_unit_detect_best([ns - 1]), unit);
+	}
+});
+
+test('time formats: values that are not finite have no unit and do not count', () => {
+	for (const value of [NaN, Infinity, -Infinity]) {
+		assert.strictEqual(time_format(value, 'ms'), String(value));
+		assert.strictEqual(time_format_adaptive(value), String(value));
+		assert.strictEqual(time_unit_detect_best([value, 0, -5]), 'ms');
+	}
+	// the zeros would make the median 0, and the infinities would make it seconds
+	assert.strictEqual(time_unit_detect_best([0, 0, 0, 5_000]), 'us');
+	assert.strictEqual(time_unit_detect_best([Infinity, Infinity, 5_000]), 'us');
+});

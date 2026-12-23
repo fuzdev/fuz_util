@@ -2,14 +2,12 @@ import { count_iterator } from './iterator.ts';
 
 /**
  * Truncates a string to `maxLength` UTF-16 code units, counting the `suffix` it adds when it
- * cuts. Returns an empty string when `suffix` is longer than `maxLength`, even if `str` fits.
+ * cuts. Returns an empty string when `str` doesn't fit and neither does `suffix`.
  */
 export const truncate = (str: string, maxLength: number, suffix = '...'): string => {
+	if (str.length <= maxLength) return str;
 	if (maxLength < suffix.length) return '';
-	if (str.length > maxLength) {
-		return str.substring(0, maxLength - suffix.length) + suffix;
-	}
-	return str;
+	return str.substring(0, maxLength - suffix.length) + suffix;
 };
 
 /** Removes `stripped` from the start of `source`, once, if it's there. */
@@ -177,8 +175,8 @@ export const levenshtein_distance = (a: string, b: string): number => {
 	const long_len = long.length;
 
 	// Only need two rows: previous and current
-	let prev = new Uint16Array(short_len + 1);
-	let curr = new Uint16Array(short_len + 1);
+	let prev = new Uint32Array(short_len + 1);
+	let curr = new Uint32Array(short_len + 1);
 
 	// Initialize first row
 	for (let j = 0; j <= short_len; j++) {

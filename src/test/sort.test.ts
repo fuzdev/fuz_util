@@ -301,3 +301,48 @@ describe('topological_sort', () => {
 		});
 	});
 });
+
+describe('the cycle it reports', () => {
+	test('is one that exists, though the first unsorted item leads into none', () => {
+		// `b` depends on `c`, so `c` can't be sorted either, and it's no part of the cycle
+		const result = topological_sort([
+			{ id: 'c' },
+			{ id: 'a', depends_on: ['b'] },
+			{ id: 'b', depends_on: ['c', 'a'] }
+		]);
+		assert.ok(!result.ok);
+		assert.deepStrictEqual(result.cycle, ['a', 'b', 'a']);
+		assert.strictEqual(result.error, 'dependency cycle detected: a -> b -> a');
+	});
+
+	test('leaves out the items that only lead into it', () => {
+		const result = topological_sort([
+			{ id: 'x', depends_on: ['a'] },
+			{ id: 'a', depends_on: ['dead_end', 'b'] },
+			{ id: 'dead_end' },
+			{ id: 'b', depends_on: ['a'] },
+			{ id: 'y', depends_on: ['y'] }
+		]);
+		assert.ok(!result.ok);
+		assert.deepStrictEqual(result.cycle, ['a', 'b', 'a']);
+	});
+
+	test('is found walking each item once', () => {
+		// every item of a layer depends on both of the next, so there are 2 ** 20 paths
+		let reads = 0;
+		const layers = Array.from({ length: 20 }, (_, i) =>
+			['l', 'r'].map((side) => ({
+				id: side + i,
+				get depends_on() {
+					reads++;
+					return i === 19 ? [] : ['l' + (i + 1), 'r' + (i + 1)];
+				}
+			}))
+		).flat();
+		const cycle = { id: 'z', depends_on: ['z', 'l0'] };
+		const result = topological_sort([...layers, cycle]);
+		assert.ok(!result.ok);
+		assert.deepStrictEqual(result.cycle, ['z', 'z']);
+		assert.isBelow(reads, 1000);
+	});
+});

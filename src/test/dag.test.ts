@@ -259,6 +259,25 @@ describe('run_dag', () => {
 			assert.deepEqual(executed, []);
 		});
 
+		test('is the default, and skips a node that has yet to wait for a slot', async () => {
+			// `c`'s dependency succeeds after `b` fails, so `c` finds the run stopping
+			const skips: Array<[id: string, reason: string]> = [];
+			const result = await run_dag({
+				nodes: [
+					make_node('a', { delay_ms: 5 }),
+					make_node('b', { fail: true }),
+					make_node('c', { depends_on: ['a'] })
+				],
+				execute: (node) => node.execute(),
+				on_skip: async (node, reason) => {
+					skips.push([node.id, reason]);
+				}
+			});
+			assert.deepStrictEqual(skips, [['c', 'stopped']]);
+			assert.strictEqual(result.completed, 1);
+			assert.strictEqual(result.failed, 1);
+		});
+
 		test('false: continues independent branches', async () => {
 			const executed: Array<string> = [];
 			const nodes = [

@@ -93,20 +93,20 @@ export const print_key_value = (key: string, value: string | number): string =>
 /**
  * Formats a duration in milliseconds, like `12,346ms`.
  *
- * @param decimals - defaults to 0 for 10 and above, 2 for less than 0.1, and 1 between
+ * @param decimals - defaults to 0 for 10 and above, 2 for less than 0.1, and 1 between, whatever
+ * the sign
  */
 export const print_ms = (ms: number, decimals?: number, separator?: string): string => {
-	const decimal_count = decimals ?? (ms >= 10 ? 0 : ms < 0.1 ? 2 : 1);
+	const magnitude = Math.abs(ms);
+	const decimal_count = decimals ?? (magnitude >= 10 ? 0 : magnitude < 0.1 ? 2 : 1);
 	const rounded = ms.toFixed(decimal_count);
 	return st('white', print_number_with_separators(rounded, separator)) + st('gray', 'ms');
 };
 
-/**
- * Adds thousands separators to a number that's already text, so `1234.5` becomes `1,234.5`. The
- * sign counts as a digit: `-123` becomes `-,123`.
- */
+/** Adds thousands separators to a number that's already text, so `1234.5` becomes `1,234.5`. */
 export const print_number_with_separators = (v: string, separator = ','): string => {
 	if (!separator) return v;
+	if (v.startsWith('-')) return '-' + print_number_with_separators(v.slice(1), separator);
 	const decimal_index = v.indexOf('.');
 	const start_index = (decimal_index === -1 ? v.length : decimal_index) - 1;
 	let s = decimal_index === -1 ? '' : v.slice(start_index + 1);
@@ -127,9 +127,9 @@ export const print_number = (value: number): string => st('cyan', value + '');
 export const print_boolean = (value: boolean): string => st('yellow', value + '');
 
 /**
- * Formats a value by its type: an array item by item, and any other object as JSON.
- *
- * @throws TypeError for a symbol, or an object `JSON.stringify` refuses, such as one holding a bigint
+ * Formats a value by its type: an array item by item, and any other object as JSON, or like
+ * `[object Object]` when `JSON.stringify` refuses it, as it does one holding a bigint. An array that
+ * contains itself overflows the stack.
  */
 export const print_value = (value: unknown): string => {
 	if (Array.isArray(value)) {
@@ -143,23 +143,30 @@ export const print_value = (value: unknown): string => {
 		case 'boolean':
 			return print_boolean(value);
 		case 'object':
-			return value === null ? st('blue', 'null') : st('magenta', JSON.stringify(value));
+			return value === null ? st('blue', 'null') : st('magenta', print_object(value));
 		default:
-			return st('blue', value + '');
+			return st('blue', String(value));
 	}
+};
+
+const print_object = (value: object): string => {
+	let json: string | undefined;
+	try {
+		json = JSON.stringify(value);
+	} catch {
+		// refused, as it's circular or holds a bigint
+	}
+	return json ?? Object.prototype.toString.call(value);
 };
 
 /**
  * Formats an error as its stack, or as its message when it has no stack. Since anything can be
- * thrown, it accepts values that aren't errors, such as a string.
- *
- * @throws TypeError if `err` is `null`, `undefined`, or can't be converted to a string
+ * thrown, it accepts values that aren't errors, such as a string or `null`.
  */
-export const print_error = (err: Error): string =>
-	st(
-		'yellow',
-		err.stack ?? ((err.message && `Error: ${err.message}`) || `Unknown error: ${err as any}`)
-	);
+export const print_error = (err: Error): string => {
+	const { stack, message } = (err as Error | null | undefined) ?? ({} as Partial<Error>);
+	return st('yellow', stack ?? (message ? `Error: ${message}` : `Unknown error: ${String(err)}`));
+};
 
 /** Formats a timing in milliseconds as `12ms ← key`, or `... ← key` when it's `undefined`. */
 export const print_timing = (key: string | number, timing: number | undefined): string =>

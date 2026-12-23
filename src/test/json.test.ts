@@ -459,3 +459,8 @@ describe('json_stringify_deterministic', () => {
 		);
 	});
 });
+
+test('json_stringify_deterministic keeps an own `__proto__` key', () => {
+	const json = '{"__proto__":{"b":1},"a":2}';
+	assert.strictEqual(json_stringify_deterministic(JSON.parse(json)), json);
+});

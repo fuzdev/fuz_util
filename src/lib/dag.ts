@@ -5,7 +5,7 @@
  * @module
  */
 
-import { AsyncSemaphore, create_deferred, type Deferred } from './async.ts';
+import { AsyncSemaphore } from './async.ts';
 import { topological_sort, type Sortable } from './sort.ts';
 
 export interface DagNode extends Sortable {
@@ -123,12 +123,12 @@ export const run_dag = async <T extends DagNode>(options: DagOptions<T>): Promis
 	}
 
 	// Build deferreds and tracking maps
-	const deferreds: Map<string, Deferred<void>> = new Map();
+	const deferreds: Map<string, PromiseWithResolvers<void>> = new Map();
 	const outcomes: Map<string, 'ok' | 'fail'> = new Map();
 	const results: Map<string, DagNodeResult> = new Map();
 
 	for (const node of nodes) {
-		deferreds.set(node.id, create_deferred());
+		deferreds.set(node.id, Promise.withResolvers());
 	}
 
 	let stopping = false;
