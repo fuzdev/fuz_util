@@ -10,7 +10,7 @@ fix: correct edge cases across the helpers
 - `topological_sort` reports a cycle that exists, and finds it in linear time
 - `json_stringify_deterministic` keeps an own `__proto__` key
 - `should_exclude_path` answers the same each time for a `RegExp` with the `g` or `y` flag
-- `print_error`, `print_value` and `UnreachableError` take `null` and symbols
+- `print_error` takes `null`, `undefined` and symbols, `UnreachableError` takes symbols, and `print_value` takes symbols and prints an object that `JSON.stringify` refuses as `[object Object]` instead of throwing
 - `print_ms`, `print_number_with_separators`, `format_number` and `time_format_adaptive` format negative numbers and long fractions correctly
 - `truncate` returns a string that fits even when the suffix wouldn't, and `levenshtein_distance` counts past 65,535
 - `Timings.merge` keeps a recorded time when the other's is still running, and an old stop function leaves a later start of its key alone

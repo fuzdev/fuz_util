@@ -60,7 +60,7 @@ export const throttle = <T extends (...args: Array<any>) => Promise<void>>(
 			queued.args = args;
 		} else {
 			queued = { args, deferred: Promise.withResolvers() };
-			if (when === 'trailing') free_at = Math.max(free_at, performance.now() + delay);
+			if (when === 'trailing') free_at = performance.now() + delay;
 			// a running call schedules the queued one when it settles
 			if (!running) schedule_queued();
 		}
@@ -74,7 +74,8 @@ export const throttle = <T extends (...args: Array<any>) => Promise<void>>(
 				if (performance.now() < free_at) schedule_queued();
 				else void run_queued();
 			},
-			Math.ceil(free_at - performance.now())
+			// a longer timer overflows and fires at once, so a longer `delay` takes several
+			Math.min(Math.ceil(free_at - performance.now()), 2 ** 31 - 1)
 		);
 	};
 

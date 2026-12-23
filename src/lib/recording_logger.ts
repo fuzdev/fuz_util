@@ -20,6 +20,15 @@ export interface LogRecord {
 
 const SILENT_CONSOLE: LogConsole = { error: noop, warn: noop, log: noop };
 
+/** `String` throws on an object that has no prototype. */
+const to_text = (value: unknown): string => {
+	try {
+		return String(value);
+	} catch {
+		return Object.prototype.toString.call(value);
+	}
+};
+
 /** Adds the `parent` that only `RecordingLogger.child` passes. */
 interface ChildOptions extends LoggerOptions {
 	parent?: RecordingLogger;
@@ -65,7 +74,7 @@ export class RecordingLogger extends Logger {
 	texts(method?: LogMethod): Array<string> {
 		return this.records
 			.filter((r) => method === undefined || r.method === method)
-			.map((r) => r.args.map(String).join(' '));
+			.map((r) => r.args.map(to_text).join(' '));
 	}
 
 	override child(label: string, options?: LoggerOptions): RecordingLogger {

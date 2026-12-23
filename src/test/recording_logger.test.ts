@@ -74,6 +74,12 @@ describe('RecordingLogger', () => {
 		assert.deepStrictEqual(log.texts(), ['a']);
 	});
 
+	test('gives a text for an object that has no prototype', () => {
+		const log = new RecordingLogger();
+		log.info('a', Object.create(null));
+		assert.deepStrictEqual(log.texts(), ['a [object Object]']);
+	});
+
 	test('a child records to the same place, by its own label and level', () => {
 		const log = new RecordingLogger('app');
 		const db = log.child('db');

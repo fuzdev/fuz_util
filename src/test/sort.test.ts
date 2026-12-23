@@ -327,6 +327,17 @@ describe('the cycle it reports', () => {
 		assert.deepStrictEqual(result.cycle, ['a', 'b', 'a']);
 	});
 
+	test('leaves out of the cycle the path that led to it', () => {
+		const result = topological_sort([
+			{ id: 'a', depends_on: ['c', 'b'] },
+			{ id: 'b', depends_on: ['a'] },
+			{ id: 'c', depends_on: ['d'] },
+			{ id: 'd', depends_on: ['c'] }
+		]);
+		assert.ok(!result.ok);
+		assert.deepStrictEqual(result.cycle, ['c', 'd', 'c']);
+	});
+
 	test('is found walking each item once', () => {
 		// every item of a layer depends on both of the next, so there are 2 ** 20 paths
 		let reads = 0;

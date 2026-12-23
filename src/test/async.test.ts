@@ -1213,6 +1213,27 @@ describe.each<
 		}
 	);
 
+	test('starts nothing when `items` aborts as it gives its iterator', async () => {
+		const controller = new AbortController();
+		let calls = 0;
+		const items: Iterable<number> = {
+			[Symbol.iterator]: () => {
+				controller.abort(new Error('stopped'));
+				return [1, 2, 3][Symbol.iterator]();
+			}
+		};
+		const running = run(
+			items,
+			2,
+			() => {
+				calls++;
+			},
+			controller.signal
+		);
+		await Promise.allSettled([running]);
+		assert.strictEqual(calls, 0);
+	});
+
 	test('starts nothing more once the generator aborts, and closes it', async () => {
 		const controller = new AbortController();
 		let closed = false;

@@ -28,9 +28,9 @@ const run_concurrent = async <T, R>(
 	if (!(concurrency >= 1)) {
 		throw new Error('concurrency must be at least 1');
 	}
-	signal?.throwIfAborted();
-
 	const iterator = items[Symbol.iterator]();
+	signal?.throwIfAborted(); // after `items` gives its iterator, which can abort
+
 	let next_index = 0;
 	let active_count = 0;
 	let ended = false;

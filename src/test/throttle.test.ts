@@ -674,3 +674,26 @@ describe('`flush`', () => {
 		await flushed;
 	});
 });
+
+test('a queued call waits out a delay longer than a timer can, and flush runs it', async () => {
+	let calls = 0;
+	const fn = throttle(
+		async () => {
+			calls++;
+		},
+		{ delay: Infinity }
+	);
+	await fn();
+	const set_timeout = vi.spyOn(globalThis, 'setTimeout');
+	const queued = fn();
+	const { calls: timers } = set_timeout.mock;
+	assert.deepStrictEqual(
+		timers.map(([, ms]) => ms),
+		[2 ** 31 - 1]
+	);
+	set_timeout.mockRestore();
+	assert.strictEqual(calls, 1);
+	await fn.flush();
+	await queued;
+	assert.strictEqual(calls, 2);
+});
