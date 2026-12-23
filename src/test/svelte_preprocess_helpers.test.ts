@@ -622,6 +622,137 @@ describe('build_static_bindings', () => {
 		assert.equal(bindings.get('base'), 'hello');
 		assert.equal(bindings.has('msg'), false);
 	});
+
+	test('resolves exported consts', () => {
+		const ast = parse(
+			`<script module>
+	export const a = 'from module';
+</script>
+<script lang="ts">
+	export const b = 'from instance';
+</script>`,
+			{ modern: true }
+		);
+		const bindings = build_static_bindings(ast);
+		assert.equal(bindings.get('a'), 'from module');
+		assert.equal(bindings.get('b'), 'from instance');
+	});
+
+	test('resolves a module const in the instance script', () => {
+		const ast = parse(
+			`<script module>
+	const a = 'hello';
+</script>
+<script lang="ts">
+	const b = a + ' world';
+</script>`,
+			{ modern: true }
+		);
+		assert.equal(build_static_bindings(ast).get('b'), 'hello world');
+	});
+
+	test('does not resolve an instance const in the module script', () => {
+		const ast = parse(
+			`<script module>
+	const b = a;
+</script>
+<script lang="ts">
+	const a = 'hello';
+</script>`,
+			{ modern: true }
+		);
+		assert.isFalse(build_static_bindings(ast).has('b'));
+	});
+
+	const instance_shadows: Array<
+		[label: string, declaration: string, expected: string | undefined]
+	> = [
+		['a static const', `const label = 'instance';`, 'instance'],
+		['an exported static const', `export const label = 'instance';`, 'instance'],
+		['a dynamic const', `const label = get_label();`, undefined],
+		['a let', `let label = 'instance';`, undefined],
+		['an exported let', `export let label = 'instance';`, undefined],
+		['a destructured prop', `const {text: label = 'instance'} = $props();`, undefined],
+		['a rest prop', `const {...label} = $props();`, undefined],
+		['a var in a block', `if (ok) { var label = 'instance'; }`, undefined],
+		['a var in a loop head', `for (var label of labels) {}`, undefined],
+		['a let in a block', `if (ok) { let label = 1; }`, 'module'],
+		['a function', `function label() {}`, undefined],
+		['a class', `class label {}`, undefined],
+		['an import', `import {text as label} from './text.ts';`, undefined],
+		['a destructured key of that name', `const {label: text} = $props();`, 'module'],
+		['an import exported under that name', `import {label as text} from './text.ts';`, 'module']
+	];
+	test.each(instance_shadows)(
+		'instance declaration over a module const: %s',
+		(_label, declaration, expected) => {
+			const ast = parse(
+				`<script module>
+	const label = 'module';
+</script>
+<script lang="ts">
+	${declaration}
+</script>`,
+				{ modern: true }
+			);
+			assert.strictEqual(build_static_bindings(ast).get('label'), expected);
+		}
+	);
+
+	const template_shadows: Array<[label: string, template: string]> = [
+		['each item', `{#each labels as label}<Mdz content={label} />{/each}`],
+		['each destructured item', `{#each labels as {text: label}}<Mdz content={label} />{/each}`],
+		['each index', `{#each labels as l, label}<Mdz content={label} />{/each}`],
+		['snippet parameter', `{#snippet row(label: string)}<Mdz content={label} />{/snippet}`],
+		['snippet default parameter', `{#snippet row(label = 'x')}<Mdz content={label} />{/snippet}`],
+		['snippet name', `<List>{#snippet label()}{/snippet}<Mdz content={label} /></List>`],
+		['await value', `{#await promise then label}<Mdz content={label} />{/await}`],
+		['await error', `{#await promise}{:catch label}<Mdz content={label} />{/await}`],
+		['@const', `{#if ok}{@const label = get()}<Mdz content={label} />{/if}`],
+		['declaration tag', `{#if ok}{let label = get()}<Mdz content={label} />{/if}`],
+		['let directive', `<List let:label><Mdz content={label} /></List>`],
+		['aliased let directive', `<List let:item={label}><Mdz content={label} /></List>`],
+		['destructured let directive', `<List let:item={{label}}><Mdz content={label} /></List>`]
+	];
+	test.each(template_shadows)(
+		'leaves out a const the template declares again: %s',
+		(_label, template) => {
+			const ast = parse(
+				`<script lang="ts">
+	const label = 'hi';
+	const other = label + '!';
+</script>
+${template}`,
+				{ modern: true }
+			);
+			assert.deepEqual([...build_static_bindings(ast)], [['other', 'hi!']]);
+		}
+	);
+
+	const template_references: Array<[label: string, template: string]> = [
+		['each expression', `{#each label as l, i (label)}{l}{i}{/each}`],
+		['each key that is renamed', `{#each labels as {label: text}}{text}{/each}`],
+		['@const value', `{#if label}{@const x = label}{x}{/if}`],
+		['let directive that is renamed', `<List let:label={item}>{item}</List>`],
+		['a key in a parameter type', `{#snippet row(item: {label: string})}{item.label}{/snippet}`],
+		[
+			'a local of an event handler',
+			`<button onclick={() => { const label = 1; f(label); }}>x</button>`
+		]
+	];
+	test.each(template_references)(
+		'keeps a const the template only reads or names: %s',
+		(_label, template) => {
+			const ast = parse(
+				`<script lang="ts">
+	const label = 'hi';
+</script>
+${template}`,
+				{ modern: true }
+			);
+			assert.strictEqual(build_static_bindings(ast).get('label'), 'hi');
+		}
+	);
 });
 
 describe('find_attribute', () => {
@@ -1406,6 +1537,48 @@ describe('has_identifier_in_tree with parsed Svelte ASTs', () => {
 			true
 		);
 	});
+
+	const directives: Array<[label: string, attribute: string, expected: boolean]> = [
+		['style shorthand', 'style:name', true],
+		['style shorthand with a modifier', 'style:name|important', true],
+		['style with an expression', 'style:name={other}', false],
+		['style with text', 'style:name="red"', false],
+		['class shorthand', 'class:name', true],
+		['class with an expression', 'class:name={other}', false],
+		['bind shorthand', 'bind:name', true],
+		['use', 'use:name', true],
+		['use with an argument', 'use:name={other}', true],
+		['use of a member', 'use:name.action', true],
+		['use of a property', 'use:actions.name', false],
+		['transition', 'transition:name', true],
+		['in', 'in:name', true],
+		['out', 'out:name', true],
+		['animate', 'animate:name', true],
+		['event', 'on:name={other}', false]
+	];
+	test.each(directives)('directive: %s', (_label, attribute, expected) => {
+		const ast = parse(`<p ${attribute}></p>`, { modern: true });
+		assert.strictEqual(has_identifier_in_tree(ast.fragment, 'name'), expected);
+	});
+
+	const type_members: Array<[label: string, member: string, expected: boolean]> = [
+		['property', 'name: string', false],
+		['optional property', 'name?: string', false],
+		['computed property', '[name]: string', true],
+		['property type', 'other: typeof name', true],
+		['method', 'name(): string', false],
+		['computed method', '[name](): string', true],
+		['getter', 'get name(): string', false]
+	];
+	test.each(type_members)('type member: %s', (_label, member, expected) => {
+		const ast = parse(`<script lang="ts">type A = {${member}};</script>`, { modern: true });
+		assert.strictEqual(has_identifier_in_tree(ast.instance!.content, 'name'), expected);
+	});
+
+	test('skips a directive in the skip set', () => {
+		const ast = parse('<p style:name></p>', { modern: true });
+		assert.isFalse(has_identifier_in_tree(ast.fragment, 'name', new Set(ast.fragment.nodes)));
+	});
 });
 
 describe('try_extract_conditional_chain', () => {
@@ -1826,6 +1999,65 @@ describe('remove_import_specifier', () => {
 		const s = { overwrite: (_a: number, _b: number, content: string) => (overwritten = content) };
 		remove_import_specifier(s, node, default_spec, source, "\n\timport New from 'new';");
 		assert.equal(overwritten, "\timport {other} from 'source';\n\timport New from 'new';");
+	});
+
+	const statements: Array<[label: string, source: string, expected: string]> = [
+		[
+			'a default beside a namespace, keeping the namespace',
+			`import Mdz, * as ns from 'source';`,
+			`import * as ns from 'source';`
+		],
+		[
+			'type specifiers',
+			`import {type Foo, Mdz} from 'source';`,
+			`import {type Foo} from 'source';`
+		],
+		[
+			'an aliased type specifier beside a default',
+			`import Default, {Mdz, type Foo as Bar} from 'source';`,
+			`import Default, {type Foo as Bar} from 'source';`
+		],
+		['a type import', `import type {Mdz, Foo} from 'source';`, `import type {Foo} from 'source';`],
+		[
+			'import attributes',
+			`import Mdz, {other} from 'source' with {type: 'json', 'a-b': "it's"};`,
+			`import {other} from 'source' with {type: 'json', 'a-b': "it's"};`
+		],
+		[
+			'a string export name',
+			`import {Mdz, 'a-b' as other} from 'source';`,
+			`import {'a-b' as other} from 'source';`
+		],
+		['a quote in the path', `import Mdz, {other} from "it's";`, `import {other} from "it's";`]
+	];
+	test.each(statements)('parsed import: %s', (_label, statement, expected) => {
+		const source = `<script lang="ts">\n\t${statement}\n</script>`;
+		const node = parse(source, { modern: true }).instance!.content.body[0] as ImportDeclaration & {
+			start: number;
+			end: number;
+		};
+		const specifier = node.specifiers.find((s) => s.local.name === 'Mdz')!;
+		let result = '';
+		const s = {
+			overwrite: (start: number, end: number, content: string) =>
+				(result = source.slice(0, start) + content + source.slice(end))
+		};
+		remove_import_specifier(s, node, specifier, source);
+		assert.strictEqual(result, `<script lang="ts">\n\t${expected}\n</script>`);
+		// the result is still valid
+		parse(result, { modern: true });
+	});
+
+	test('removes a namespace beside a default', () => {
+		const source = `<script>import Mdz, * as ns from 'source';</script>`;
+		const node = parse(source, { modern: true }).instance!.content.body[0] as ImportDeclaration & {
+			start: number;
+			end: number;
+		};
+		let overwritten = '';
+		const s = { overwrite: (_a: number, _b: number, content: string) => (overwritten = content) };
+		remove_import_specifier(s, node, node.specifiers[1]!, source);
+		assert.strictEqual(overwritten, `import Mdz from 'source';`);
 	});
 });
 

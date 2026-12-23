@@ -13,10 +13,12 @@
 
 import type {
 	ConditionalExpression,
+	Declaration,
 	Expression,
 	ImportDeclaration,
 	ImportDefaultSpecifier,
 	ImportSpecifier,
+	Program,
 	VariableDeclaration
 } from 'estree';
 import type { AST } from 'svelte/compiler';
@@ -52,8 +54,8 @@ export const find_attribute = (node: AST.Component, name: string): AST.Attribute
  * Reads string literals, template literals, `+`, and the names in `bindings`
  * (`build_static_bindings`). Anything else is `null`.
  *
- * Names are looked up without regard to scope. An `{#each}` or snippet variable that shadows one
- * of `bindings` is given that binding's value.
+ * Names are looked up without regard to scope, so `bindings` has to leave out a name that
+ * something nearer declares again.
  */
 export const evaluate_static_expr = (
 	expr: Expression,
@@ -181,17 +183,28 @@ export const try_extract_conditional_chain = (
 // cache invalidation when the imported file changes. Start with relative .ts/.js only.
 
 /**
- * The top-level `const`s of both scripts whose values are static strings, by name.
+ * The top-level `const`s of both scripts whose values are static strings, by name, for reading
+ * expressions in the template.
  *
- * A value can use the names declared above it in the same script. When both scripts declare a
- * name, the module script's value wins, though the template sees the instance's.
+ * A value can use the names declared above it in the same script, and an instance value those of
+ * the module script. A name the instance script declares again hides the module's.
+ *
+ * A name that the template declares again, such as an `{#each}` item or a snippet parameter, is
+ * left out for the whole component, even where the `const` is what the template sees.
  */
 export const build_static_bindings = (ast: AST.Root): Map<string, string> => {
 	const bindings: Map<string, string> = new Map();
-	for (const script of [ast.instance, ast.module]) {
+	for (const script of [ast.module, ast.instance]) {
 		if (!script) continue;
-		for (const node of script.content.body) {
-			if (node.type !== 'VariableDeclaration' || node.kind !== 'const') continue;
+		const declarations = script.content.body.map((node) =>
+			node.type === 'ExportNamedDeclaration' ? node.declaration : node
+		);
+		// a name declared here hides the module's, whether or not its own value is static
+		const script_patterns: Array<unknown> = declarations.flatMap(get_declared_patterns);
+		collect_nested_vars(script.content.body, script_patterns);
+		delete_declared_names(bindings, script_patterns);
+		for (const node of declarations) {
+			if (node?.type !== 'VariableDeclaration' || node.kind !== 'const') continue;
 			for (const declarator of node.declarations) {
 				if (declarator.id.type !== 'Identifier') continue;
 				if (!declarator.init) continue;
@@ -202,7 +215,84 @@ export const build_static_bindings = (ast: AST.Root): Map<string, string> => {
 			}
 		}
 	}
+	// after both scripts, whose own values the template can't change
+	const template_patterns: Array<unknown> = [];
+	collect_template_patterns(ast.fragment, template_patterns);
+	delete_declared_names(bindings, template_patterns);
 	return bindings;
+};
+
+/**
+ * Deletes the names that `patterns` declare. A name that is only read in a pattern, such as in a
+ * default value, is deleted too, which costs a static value but never gives a wrong one.
+ */
+const delete_declared_names = (bindings: Map<string, string>, patterns: Array<unknown>): void => {
+	for (const name of bindings.keys()) {
+		if (patterns.some((p) => p === name || has_identifier_in_tree(p, name))) {
+			bindings.delete(name);
+		}
+	}
+};
+
+/** The identifiers and destructuring patterns that a script's statement declares. */
+const get_declared_patterns = (
+	node: Program['body'][number] | Declaration | null | undefined
+): Array<unknown> => {
+	if (!node) return [];
+	if (node.type === 'VariableDeclaration') return node.declarations.map((d) => d.id);
+	if (node.type === 'ImportDeclaration') return node.specifiers.map((sp) => sp.local);
+	// functions and classes, and TypeScript's own declarations, such as enums
+	return 'id' in node ? [node.id] : [];
+};
+
+/**
+ * Collects the names of every `var` under `node`, since one in a block belongs to the whole script.
+ * One in a function is collected too, which only costs a static value.
+ */
+const collect_nested_vars = (node: unknown, patterns: Array<unknown>): void => {
+	if (node === null || typeof node !== 'object') return;
+	if (!Array.isArray(node)) {
+		const n = node as VariableDeclaration;
+		if (n.type === 'VariableDeclaration' && n.kind === 'var') {
+			patterns.push(...get_declared_patterns(n));
+		}
+	}
+	for (const child of Object.values(node)) collect_nested_vars(child, patterns);
+};
+
+/** Collects what the template declares, as patterns, or as strings where the AST has only a name. */
+const collect_template_patterns = (node: unknown, patterns: Array<unknown>): void => {
+	if (node === null || typeof node !== 'object') return;
+	if (Array.isArray(node)) {
+		for (const child of node) collect_template_patterns(child, patterns);
+		return;
+	}
+	const n = node as
+		| AST.EachBlock
+		| AST.SnippetBlock
+		| AST.AwaitBlock
+		| AST.ConstTag
+		| AST.DeclarationTag
+		| AST.LetDirective;
+	switch (n.type) {
+		case 'EachBlock':
+			patterns.push(n.context, n.index);
+			break;
+		case 'SnippetBlock':
+			patterns.push(n.expression, n.parameters);
+			break;
+		case 'AwaitBlock':
+			patterns.push(n.value, n.error);
+			break;
+		case 'ConstTag':
+		case 'DeclarationTag':
+			patterns.push(...get_declared_patterns(n.declaration));
+			break;
+		case 'LetDirective':
+			patterns.push(n.expression ?? n.name);
+			break;
+	}
+	for (const child of Object.values(node)) collect_template_patterns(child, patterns);
 };
 
 /**
@@ -295,8 +385,9 @@ export const generate_import_lines = (
  * The fields, by node type, whose `Identifier` isn't a reference, such as the `property` of
  * `obj.Mdz`. An entry with `when_not_computed` doesn't apply to `obj[Mdz]`, where it is one.
  *
- * A missing entry makes `has_identifier_in_tree` report a reference that isn't one, which only
- * keeps code that could go. A wrong entry hides a real one, and a caller then removes code in use.
+ * A missing entry makes `has_identifier_in_tree` report a reference that isn't one, which keeps
+ * code that could go, or costs `build_static_bindings` a static value. A wrong entry hides a real
+ * one, and a caller then removes code in use.
  */
 const NON_REFERENCE_FIELDS: Map<
 	string,
@@ -306,20 +397,38 @@ const NON_REFERENCE_FIELDS: Map<
 	['Property', [{ field: 'key', when_not_computed: true }]],
 	['PropertyDefinition', [{ field: 'key', when_not_computed: true }]],
 	['MethodDefinition', [{ field: 'key', when_not_computed: true }]],
+	['TSPropertySignature', [{ field: 'key', when_not_computed: true }]],
+	['TSMethodSignature', [{ field: 'key', when_not_computed: true }]],
 	['LabeledStatement', [{ field: 'label' }]],
 	['BreakStatement', [{ field: 'label' }]],
 	['ContinueStatement', [{ field: 'label' }]]
 ]);
 
 /**
- * Whether an `Identifier` named `name` is in an AST subtree. The property in `obj.name`, a plain
- * object or class key, and a label don't count. Other names do even when they aren't references,
- * such as a declaration that shadows `name` or a key in a type.
+ * Whether a directive refers to a variable by its own name, which the AST has as a string:
+ * `style:color` with no value, `use:tooltip`, and `use:actions.tooltip`, which refers to `actions`.
+ */
+const is_directive_reference = (node: Record<string, unknown>, name: string): boolean => {
+	switch (node.type) {
+		case 'StyleDirective':
+			return node.value === true && node.name === name;
+		case 'UseDirective':
+		case 'TransitionDirective':
+		case 'AnimateDirective':
+			return (node.name as string).split('.')[0] === name;
+		default:
+			return false;
+	}
+};
+
+/**
+ * Whether an AST subtree has an `Identifier` named `name`, or a directive that refers to it by its
+ * own name, such as `use:name` or the shorthand `style:name`. The property in `obj.name`, a plain
+ * key in an object, class, or object type, and a label don't count. Other names do even when they
+ * aren't references, such as a declaration that shadows `name`.
  *
- * Some references in a Svelte component aren't `Identifier` nodes with that name and are missed,
- * such as a component tag (`<Mdz />`), a directive's own name (`use:tooltip`), the shorthand
- * `style:color`, and a store read (`$count`). Before removing what `name` refers to, check for
- * those separately.
+ * Some references in a Svelte component are missed, such as a component tag (`<Mdz />`) and a store
+ * read (`$count`). Before removing what `name` refers to, check for those separately.
  *
  * @param skip - nodes to leave out along with what is under them, such as the import to remove
  */
@@ -335,6 +444,7 @@ export const has_identifier_in_tree = (
 	}
 	const record = node as Record<string, unknown>;
 	if (record.type === 'Identifier' && record.name === name) return true;
+	if (is_directive_reference(record, name)) return true;
 	const rules = NON_REFERENCE_FIELDS.get(record.type as string);
 	for (const key of Object.keys(record)) {
 		if (rules?.some((r) => r.field === key && (!r.when_not_computed || !record.computed))) {
@@ -421,7 +531,7 @@ const remove_positioned_node = (
  * When it is the only one this does nothing, and `additional_lines` isn't written either: use
  * `remove_import_declaration`.
  *
- * The new statement leaves out comments, import attributes, and any `type` keyword.
+ * The new statement leaves out comments.
  *
  * @param s - a `MagicString` over `source`
  * @param additional_lines - text to put right after the statement, starting with its own newline.
@@ -438,25 +548,25 @@ export const remove_import_specifier = (
 	const remaining = node.specifiers.filter((spec) => spec !== specifier_to_remove);
 	if (remaining.length === 0) return;
 
-	const source_path = node.source.value as string;
-
 	// Reconstruct the import statement
-	const default_specs = remaining.filter((sp) => sp.type === 'ImportDefaultSpecifier');
-	const named_specs = remaining.filter(
-		(sp) => sp.type === 'ImportSpecifier' || sp.type === 'ImportNamespaceSpecifier'
-	);
-
-	let import_clause = '';
-	if (default_specs.length > 0) {
-		import_clause = default_specs[0]!.local.name;
-		if (named_specs.length > 0) {
-			import_clause += `, {${format_named_specifiers(named_specs)}}`;
+	const clauses: Array<string> = [];
+	const named_specs: Array<ImportSpecifier> = [];
+	for (const spec of remaining) {
+		if (spec.type === 'ImportDefaultSpecifier') {
+			clauses.push(spec.local.name);
+		} else if (spec.type === 'ImportNamespaceSpecifier') {
+			clauses.push(`* as ${spec.local.name}`);
+		} else {
+			named_specs.push(spec);
 		}
-	} else if (named_specs.length > 0) {
-		import_clause = `{${format_named_specifiers(named_specs)}}`;
+	}
+	if (named_specs.length > 0) {
+		clauses.push(`{${named_specs.map(format_named_specifier).join(', ')}}`);
 	}
 
-	const reconstructed = `import ${import_clause} from '${source_path}';`;
+	const reconstructed = `import ${format_type_keyword(node)}${clauses.join(', ')} from ${format_string(
+		node.source.value as string
+	)}${format_import_attributes(node)};`;
 
 	// Find leading whitespace to preserve indentation
 	let line_start = node.start;
@@ -468,19 +578,34 @@ export const remove_import_specifier = (
 	s.overwrite(line_start, node.end, `${indent}${reconstructed}${additional_lines}`);
 };
 
-const format_named_specifiers = (specs: Array<ImportDeclaration['specifiers'][number]>): string =>
-	specs
-		.map((spec) => {
-			if (spec.type === 'ImportNamespaceSpecifier') return `* as ${spec.local.name}`;
-			if (spec.type !== 'ImportSpecifier') return spec.local.name;
-			const imported_name =
-				spec.imported.type === 'Identifier' ? spec.imported.name : spec.imported.value;
-			if (imported_name !== spec.local.name) {
-				return `${imported_name} as ${spec.local.name}`;
-			}
-			return spec.local.name;
-		})
-		.join(', ');
+const format_named_specifier = (spec: ImportSpecifier): string => {
+	const { imported, local } = spec;
+	const imported_name =
+		imported.type === 'Identifier' ? imported.name : format_string(imported.value as string);
+	return (
+		format_type_keyword(spec) +
+		(imported_name === local.name ? local.name : `${imported_name} as ${local.name}`)
+	);
+};
+
+/** `importKind` isn't in the estree types, but Svelte's parser sets it from the TypeScript syntax. */
+const format_type_keyword = (node: ImportDeclaration | ImportSpecifier): string =>
+	(node as { importKind?: string }).importKind === 'type' ? 'type ' : '';
+
+const format_import_attributes = (node: ImportDeclaration): string => {
+	// Svelte's parser leaves the field off in a TypeScript script when there are none
+	const attributes = (node.attributes as ImportDeclaration['attributes'] | undefined) ?? [];
+	if (attributes.length === 0) return '';
+	const formatted = attributes.map(({ key, value }) => {
+		const name = key.type === 'Identifier' ? key.name : format_string(key.value as string);
+		return `${name}: ${format_string(value.value as string)}`;
+	});
+	return ` with {${formatted.join(', ')}}`;
+};
+
+/** A string literal in single quotes, or in double quotes when those wouldn't hold it as is. */
+const format_string = (value: string): string =>
+	/['\\\n\r]/.test(value) ? JSON.stringify(value) : `'${value}'`;
 
 /**
  * Reports that preprocessing failed, by throwing or with `console.error`. After logging it
