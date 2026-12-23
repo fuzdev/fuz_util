@@ -8,6 +8,12 @@ export interface Debounced<TArgs extends Array<any>> {
 	(...args: TArgs): Promise<void>;
 	/** Drops the waiting call, if there is one, and resolves its promise. A running `cb` runs on. */
 	cancel: () => void;
+	/**
+	 * Runs the waiting call now, if there is one, such as to save as a page hides. `cb` starts before
+	 * this returns. Returns that call's promise, or a resolved one when none waits, even if `cb` is
+	 * running.
+	 */
+	flush: () => Promise<void>;
 }
 
 /**
@@ -27,6 +33,7 @@ export const debounce = <TArgs extends Array<any>>(
 	let waiting: {
 		deferred: PromiseWithResolvers<void>;
 		timeout: ReturnType<typeof setTimeout>;
+		run: () => Promise<void>;
 	} | null = null;
 
 	const debounced = (...args: TArgs): Promise<void> => {
@@ -42,7 +49,7 @@ export const debounce = <TArgs extends Array<any>>(
 			}
 			deferred.resolve();
 		};
-		waiting = { deferred, timeout: setTimeout(run, delay) };
+		waiting = { deferred, timeout: setTimeout(run, delay), run };
 		return deferred.promise;
 	};
 
@@ -53,5 +60,13 @@ export const debounce = <TArgs extends Array<any>>(
 		waiting = null;
 	};
 
-	return Object.assign(debounced, { cancel });
+	const flush = (): Promise<void> => {
+		if (!waiting) return Promise.resolve();
+		const { deferred, timeout, run } = waiting;
+		clearTimeout(timeout);
+		void run();
+		return deferred.promise;
+	};
+
+	return Object.assign(debounced, { cancel, flush });
 };

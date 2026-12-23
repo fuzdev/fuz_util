@@ -16,6 +16,17 @@ export interface ThrottleOptions {
 	when?: 'both' | 'leading' | 'trailing';
 }
 
+/** A function wrapped by `throttle`. */
+export type Throttled<T extends (...args: Array<any>) => Promise<void>> = T & {
+	/**
+	 * Runs the queued call without waiting out `delay`, such as to save as a page hides. `cb` starts
+	 * before this returns, unless a call is running: then the queued one starts as that one settles, so
+	 * they still don't overlap. Returns the promise of the queued call, else of the running one, else a
+	 * resolved one.
+	 */
+	flush: () => Promise<void>;
+};
+
 /**
  * Wraps an async `cb` so that its calls never overlap, start at least `delay` after the last one
  * settled, and are merged when they come faster than that.
@@ -33,13 +44,16 @@ export interface ThrottleOptions {
 export const throttle = <T extends (...args: Array<any>) => Promise<void>>(
 	cb: T,
 	{ delay = 0, when = 'both' }: ThrottleOptions = EMPTY_OBJECT
-): T => {
+): Throttled<T> => {
 	let running = false;
 	/** When `cb` is next free to run, by `performance.now()`. */
 	let free_at = -Infinity;
 	/** The last call that ran. */
 	let last: Promise<void> | null = null;
 	let queued: { args: Array<any>; deferred: PromiseWithResolvers<void> } | null = null;
+	let timeout: ReturnType<typeof setTimeout> | undefined;
+	/** Whether the queued call skips `delay` once the running one settles. */
+	let flushing = false;
 
 	const enqueue = (args: Array<any>): Promise<void> => {
 		if (queued) {
@@ -47,25 +61,29 @@ export const throttle = <T extends (...args: Array<any>) => Promise<void>>(
 		} else {
 			queued = { args, deferred: Promise.withResolvers() };
 			if (when === 'trailing') free_at = Math.max(free_at, performance.now() + delay);
-			// a running call schedules the flush when it settles
-			if (!running) schedule_flush();
+			// a running call schedules the queued one when it settles
+			if (!running) schedule_queued();
 		}
 		return queued.deferred.promise;
 	};
 
-	const schedule_flush = (): void => {
-		setTimeout(flush, Math.ceil(free_at - performance.now()));
+	const schedule_queued = (): void => {
+		timeout = setTimeout(
+			() => {
+				// timers can fire a little early
+				if (performance.now() < free_at) schedule_queued();
+				else void run_queued();
+			},
+			Math.ceil(free_at - performance.now())
+		);
 	};
 
 	/** Runs the queued call. Calls are all queued while one is, so nothing is running. */
-	const flush = async (): Promise<void> => {
-		if (performance.now() < free_at) {
-			schedule_flush(); // timers can fire a little early
-			return;
-		}
+	const run_queued = async (): Promise<void> => {
 		const { args, deferred } = queued!;
 		// cleared before calling, so a call made while this one runs is queued after it
 		queued = null;
+		flushing = false;
 		try {
 			await call(args);
 		} catch (error) {
@@ -80,7 +98,9 @@ export const throttle = <T extends (...args: Array<any>) => Promise<void>>(
 		const finish = (): void => {
 			running = false;
 			free_at = performance.now() + delay;
-			if (queued) schedule_flush();
+			if (!queued) return;
+			if (flushing) void run_queued();
+			else schedule_queued();
 		};
 		// set before `cb` runs, so a call it makes before its first `await` doesn't overlap it
 		running = true;
@@ -105,9 +125,23 @@ export const throttle = <T extends (...args: Array<any>) => Promise<void>>(
 		return promise; // only the caller handles it, so an unhandled rejection surfaces
 	};
 
-	return ((...args) => {
+	const flush = (): Promise<void> => {
+		if (!queued) return running ? last! : Promise.resolve();
+		const { promise } = queued.deferred;
+		if (running) {
+			flushing = true;
+		} else {
+			clearTimeout(timeout);
+			void run_queued();
+		}
+		return promise;
+	};
+
+	const throttled = ((...args) => {
 		const free = !running && !queued && performance.now() >= free_at;
 		if (free && when !== 'trailing') return call(args);
 		return when === 'leading' ? last! : enqueue(args);
 	}) as T;
+
+	return Object.assign(throttled, { flush });
 };

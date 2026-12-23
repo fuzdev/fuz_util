@@ -1,6 +1,6 @@
-import { test, assert, describe, vi, afterEach } from 'vitest';
+import { test, assert, describe, vi, beforeEach, afterEach } from 'vitest';
 
-import { throttle } from '#lib/throttle.ts';
+import { throttle, type ThrottleOptions } from '#lib/throttle.ts';
 import { wait } from '#lib/async.ts';
 import { assert_rejects } from '#lib/testing.ts';
 
@@ -567,4 +567,110 @@ test('the rejection of a call nobody handles surfaces, though another is queued'
 		process.removeAllListeners('unhandledRejection');
 		for (const listener of listeners) process.on('unhandledRejection', listener);
 	}
+});
+
+describe('`flush`', () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	/** A throttled function whose calls take 10ms, and the log of them. */
+	const setup = (when?: ThrottleOptions['when']) => {
+		const log: Array<string> = [];
+		const fn = throttle(
+			async (name: string) => {
+				log.push(name + '_run');
+				await wait(10);
+				log.push(name + '_done');
+			},
+			{ delay: 1000, when }
+		);
+		return { fn, log };
+	};
+
+	test('starts a call waiting out `delay` at once, and only once', async () => {
+		const { fn, log } = setup();
+		void fn('a');
+		await vi.advanceTimersByTimeAsync(10);
+		void fn('b');
+		const queued = fn('c');
+		assert.strictEqual(fn.flush(), queued);
+		assert.deepStrictEqual(log, ['a_run', 'a_done', 'c_run']); // before anything is awaited
+		await vi.advanceTimersByTimeAsync(10);
+		await queued;
+
+		// the next call still waits `delay` from when the flushed one settled
+		void fn('d');
+		await vi.advanceTimersByTimeAsync(999);
+		assert.deepStrictEqual(log, ['a_run', 'a_done', 'c_run', 'c_done']);
+		await vi.advanceTimersByTimeAsync(1);
+		assert.deepStrictEqual(log, ['a_run', 'a_done', 'c_run', 'c_done', 'd_run']);
+		await vi.advanceTimersByTimeAsync(5000);
+		assert.strictEqual(log.length, 6);
+	});
+
+	test('starts a call queued behind a running one as that one settles', async () => {
+		const { fn, log } = setup();
+		void fn('a');
+		void fn('b');
+		const flushed = fn.flush();
+		void fn('c'); // replaces the arguments of the flushed call
+		assert.deepStrictEqual(log, ['a_run']);
+		await vi.advanceTimersByTimeAsync(10);
+		assert.deepStrictEqual(log, ['a_run', 'a_done', 'c_run']);
+		void fn('d'); // the flush was for the call before
+		await vi.advanceTimersByTimeAsync(10);
+		await flushed;
+		await vi.advanceTimersByTimeAsync(999);
+		assert.deepStrictEqual(log, ['a_run', 'a_done', 'c_run', 'c_done']);
+		await vi.advanceTimersByTimeAsync(1);
+		assert.strictEqual(log.at(-1), 'd_run');
+	});
+
+	test('starts the first call at once with a `when` of `trailing`', async () => {
+		const { fn, log } = setup('trailing');
+		void fn('a');
+		assert.deepStrictEqual(log, []);
+		void fn.flush();
+		assert.deepStrictEqual(log, ['a_run']);
+		await vi.advanceTimersByTimeAsync(5000);
+		assert.deepStrictEqual(log, ['a_run', 'a_done']);
+	});
+
+	test('with nothing queued, returns the running call, then a resolved promise', async () => {
+		for (const when of ['both', 'leading'] as const) {
+			const { fn, log } = setup(when);
+			await fn.flush();
+			const running = fn('a');
+			assert.strictEqual(fn.flush(), running);
+			await vi.advanceTimersByTimeAsync(10);
+			await running;
+			assert.notStrictEqual(fn.flush(), running);
+			await fn.flush();
+			await vi.advanceTimersByTimeAsync(5000);
+			assert.deepStrictEqual(log, ['a_run', 'a_done']);
+		}
+	});
+
+	test('rejects as the queued call does, though the running one rejected too', async () => {
+		let count = 0;
+		const fn = throttle(
+			async () => {
+				const error = new Error(`broke_${++count}`);
+				await wait(10);
+				throw error;
+			},
+			{ delay: 1000 }
+		);
+		const first = assert_rejects(() => fn(), /broke_1/);
+		void fn().catch(() => {});
+		const flushed = assert_rejects(() => fn.flush(), /broke_2/);
+		await vi.advanceTimersByTimeAsync(20);
+		await first;
+		await flushed;
+	});
 });

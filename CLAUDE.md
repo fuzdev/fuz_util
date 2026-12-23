@@ -91,8 +91,8 @@ fuz_util is a **foundational utility library**:
 
 - `async.ts` - async utilities (wait, concurrent operations)
 - `time.ts` - high-resolution timing, measurement, and formatting
-- `throttle.ts` - merges fast calls into spaced ones, with configurable edges
-- `debounce.ts` - runs once calls have stopped, with `cancel`
+- `throttle.ts` - merges fast calls into spaced ones, with configurable edges and `flush`
+- `debounce.ts` - runs once calls have stopped, with `cancel` and `flush`
 - `timings.ts` - performance timing
 
 Key exports: `map_concurrent`, `each_concurrent` (concurrency-limited async),

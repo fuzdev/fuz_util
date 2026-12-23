@@ -93,4 +93,32 @@ describe('debounce', () => {
 		await vi.advanceTimersByTimeAsync(10);
 		assert.strictEqual(cb.mock.calls.length, 1);
 	});
+
+	test('`flush` starts the waiting call at once, and only once', async () => {
+		const cb = vi.fn<(name: string) => void>();
+		const fn = debounce(cb, { delay: 10 });
+		await fn.flush(); // nothing waits
+		assert.deepStrictEqual(cb.mock.calls, []);
+
+		void fn('a');
+		const waiting = fn('b');
+		const flushed = fn.flush();
+		assert.deepStrictEqual(cb.mock.calls, [['b']]); // before anything is awaited
+		assert.strictEqual(flushed, waiting);
+		await flushed;
+		await vi.advanceTimersByTimeAsync(100);
+		assert.deepStrictEqual(cb.mock.calls, [['b']]);
+
+		void fn('c'); // waits as before
+		await vi.advanceTimersByTimeAsync(9);
+		assert.strictEqual(cb.mock.calls.length, 1);
+		await vi.advanceTimersByTimeAsync(1);
+		assert.deepStrictEqual(cb.mock.calls, [['b'], ['c']]);
+	});
+
+	test('`flush` settles as `cb` does', async () => {
+		const fn = debounce(() => Promise.reject(new Error('broke')), { delay: 10 });
+		void fn().catch(() => {});
+		await assert_rejects(() => fn.flush(), /broke/);
+	});
 });
