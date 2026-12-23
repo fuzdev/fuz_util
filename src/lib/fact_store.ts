@@ -52,9 +52,6 @@ export interface FactStore {
 	 * The streaming twin of `put`, for a body too large to hold in memory: the bytes are hashed
 	 * as they arrive, with a bounded amount buffered.
 	 *
-	 * The bytes are counted as they're read, so `max_bytes` holds when a declared length is
-	 * wrong or absent.
-	 *
 	 * @throws Error once the stream passes `max_bytes`
 	 */
 	put_stream: (

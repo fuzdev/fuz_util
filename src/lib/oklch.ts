@@ -1,10 +1,8 @@
 /**
  * OKLCH/OKLab ↔ sRGB conversions, gamut math, and `oklch()` strings.
  *
- * The tuple-returning conversions allocate a fresh array per call, which is
- * fine for most uses. Per-pixel or per-frame callers (a canvas gamut plane, a
- * live chroma clamp) should use `oklch_to_srgb_into`, which writes into a
- * caller-owned array. The gamut helpers create no arrays.
+ * The tuple-returning conversions allocate an array per call. `oklch_to_srgb_into` and the
+ * gamut helpers don't, for hot loops.
  *
  * The matrices are Björn Ottosson's, from https://bottosson.github.io/posts/oklab/.
  * css-color-4 recalculates them, and a color converted from sRGB differs from the
@@ -175,10 +173,9 @@ export const oklch_in_srgb_gamut = (lch: Readonly<Oklch>, epsilon = GAMUT_EPSILO
  * Finds how far chroma can rise from 0, at an OKLCH lightness and hue, before the color
  * leaves the sRGB gamut. Returns 0 for a lightness of 0 or below, or 1 or above.
  *
- * This is the safe maximum for a ramp, and a larger chroma can be in gamut again. The sRGB
- * gamut isn't convex in OKLab, most visibly near the blue primary, so rising chroma can
- * leave it and re-enter. A ramp needs every chroma up to its maximum to be representable,
- * so the scan stops at the first exit it finds.
+ * A larger chroma can be in gamut again, since the sRGB gamut isn't convex in OKLab, most
+ * visibly near the blue primary. A ramp needs every chroma up to its maximum to be in gamut, so
+ * the scan stops at the first exit it finds.
  *
  * @param precision - how far below the exit the result may be
  */

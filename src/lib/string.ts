@@ -84,16 +84,16 @@ const ANSI_PATTERN = /\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x00-\x1F]*(?:\x07|\x1B\\))
 
 /**
  * Strips the ANSI escape sequences that start with `ESC[`, such as colors and cursor modes, or
- * with `ESC]`, such as OSC 8 hyperlinks, whose text stays. Others are left in, and so is an
- * `ESC]` sequence with a newline or another C0 control character before its end, or with no
- * end.
+ * with `ESC]`, such as OSC 8 hyperlinks, whose text stays. Others are left in, and so are some
+ * `ESC]` sequences, such as one with no end.
  */
 export const strip_ansi = (str: string): string => str.replaceAll(ANSI_PATTERN, '');
 
 /**
- * Stringifies a value like `JSON.stringify`, but a bigint gets an `n` suffix, like `1n`, and a value that
- * `JSON.stringify` returns `undefined` for, such as a function, becomes `String(value)`. Only
- * the value itself is handled this way: a bigint inside an object still throws.
+ * Stringifies a value like `JSON.stringify`, but a bigint gets an `n` suffix, like `1n`, and a
+ * value that `JSON.stringify` returns `undefined` for, such as a function, becomes
+ * `String(value)`. Only the value itself is handled this way: a bigint inside an object still
+ * throws.
  *
  * @see https://2ality.com/2025/04/stringification-javascript.html
  */
@@ -116,7 +116,6 @@ const WIDE_PATTERN =
  * which is too wide for some, such as a letter with a combining accent. Everything else takes 1.
  */
 export const string_display_width = (str: string): number => {
-	// Strip ANSI codes first (they have 0 display width)
 	const clean = strip_ansi(str);
 
 	let width = 0;
@@ -124,14 +123,13 @@ export const string_display_width = (str: string): number => {
 	for (const { segment } of segmenter.segment(clean)) {
 		const code = segment.codePointAt(0)!;
 
-		// Handle control characters
 		if (code === 0x09) {
-			// Tab = 4 columns
+			// tab
 			width += 4;
 			continue;
 		}
 		if (code < 0x20 || (code >= 0x7f && code < 0xa0)) {
-			// Other control characters (including newline) = 0 width
+			// other control characters
 			continue;
 		}
 

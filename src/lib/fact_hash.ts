@@ -18,10 +18,7 @@ import { to_hex } from './hex.ts';
 export const fact_hash_bytes = (data: Uint8Array | string): FactHash =>
 	(FACT_HASH_PREFIX + hash_blake3(data)) as FactHash;
 
-/**
- * Hash a `ReadableStream<Uint8Array>` into a fact hash without buffering
- * the full content.
- */
+/** Hash a `ReadableStream<Uint8Array>` into a fact hash without buffering the full content. */
 export const fact_hash_stream = async (stream: ReadableStream<Uint8Array>): Promise<FactHash> =>
 	(FACT_HASH_PREFIX + to_hex(await hash_stream(stream))) as FactHash;
 

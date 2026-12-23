@@ -71,10 +71,7 @@ export class LruMap<K, V> {
 		return this.#map.has(key);
 	}
 
-	/**
-	 * Sets `value` for `key` and marks it as most recently used. A new key at capacity evicts
-	 * the least recently used entry.
-	 */
+	/** Sets `value` for `key` and marks it as most recently used. */
 	set(key: K, value: V): this {
 		const map = this.#map;
 		if (map.delete(key)) {

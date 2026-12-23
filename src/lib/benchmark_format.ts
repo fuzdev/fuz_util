@@ -5,7 +5,8 @@ import { format_number } from './maths.ts';
 
 /**
  * Formats results as a text table drawn with box characters, one row per result in the order
- * given. All the times are in one unit, chosen to suit the results.
+ * given. All the times are in one unit, chosen to suit the results. With no results it's
+ * `(no results)`.
  *
  * The last column is how many times slower each task is than `baseline`, by mean time. A
  * number below 1 means it's faster.

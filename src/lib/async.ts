@@ -152,10 +152,10 @@ export const map_concurrent = async <T, R>(
  * Like `map_concurrent`, but collects each item's result or error instead of failing fast, as
  * `Promise.allSettled` does.
  *
- * On abort, resolves with partial results: completed items keep their real settlements
- * and in-flight items are settled as rejected with the abort reason. Items not yet started
- * are left out, so the array can be shorter than the input, and is empty when the signal
- * was already aborted.
+ * On abort, resolves with partial results. Results already collected are kept, and every other
+ * item that started is settled as rejected with the abort reason. That can include one whose
+ * `fn` finished just before the abort. Items not yet started are left out, so the array can be
+ * shorter than the input, and is empty when the signal was already aborted.
  *
  * An error thrown by `items` itself, as by a generator, rejects.
  *
@@ -202,7 +202,6 @@ export const map_concurrent_settled = async <T, R>(
 			ended = true;
 			cleanup?.();
 			close_iterator(iterator);
-			// Settle in-flight items as rejected with the abort reason
 			const reason: unknown = signal!.reason;
 			for (let i = 0; i < next_index; i++) {
 				if (!(i in results)) {
@@ -263,8 +262,8 @@ export const map_concurrent_settled = async <T, R>(
 };
 
 /**
- * An async semaphore, which lets at most `permits` holders run at a time. With `Infinity`
- * permits, `acquire` never waits.
+ * An async semaphore, which lets at most `permits` holders run at a time, a fraction rounded up.
+ * With `Infinity` permits, `acquire` never waits.
  */
 export class AsyncSemaphore {
 	#permits: number;

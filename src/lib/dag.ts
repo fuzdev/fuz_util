@@ -1,6 +1,5 @@
 /**
- * A concurrent executor for a dependency graph: `run_dag` runs each node once the nodes it depends
- * on are done.
+ * A concurrent executor for a dependency graph (`run_dag`).
  *
  * @module
  */

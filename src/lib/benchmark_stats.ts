@@ -160,7 +160,6 @@ export class BenchmarkStats {
 	readonly failed_iterations: number;
 
 	constructor(timings_ns: Array<number>) {
-		// Filter out invalid values (NaN, Infinity, zero, negative)
 		const valid_timings: Array<number> = [];
 		let failed_count = 0;
 
@@ -304,7 +303,7 @@ export const benchmark_stats_compare = (
 		p_value = stats_t_distribution_p_value(Math.abs(t_statistic), degrees_of_freedom);
 	}
 
-	// Cohen's d effect size (informational only — not used for classification)
+	// Cohen's d effect size
 	const pooled_df = a.sample_size + b.sample_size - 2;
 	const pooled_std_dev =
 		pooled_df === 0
@@ -320,12 +319,8 @@ export const benchmark_stats_compare = (
 		effect_size = Math.abs(a.mean_ns - b.mean_ns) / pooled_std_dev;
 	}
 
-	// Effect magnitude based on percentage difference, not Cohen's d.
-	// Cohen's d thresholds (0.2/0.5/0.8) are calibrated for social science, not benchmarking.
-	// Within-run variance is tight, so even small system noise (thermal throttle, OS scheduler)
-	// produces large Cohen's d. Percentage thresholds directly answer "is this difference
-	// meaningful in practice?" Thresholds scale with min_percent_difference so users can
-	// tune one knob for their system's noise floor.
+	// By percentage and not Cohen's d, which tight within-run variance makes large even for
+	// system noise.
 	let effect_magnitude: EffectMagnitude;
 	if (percent_difference < min_pct) {
 		effect_magnitude = 'negligible';
@@ -342,11 +337,6 @@ export const benchmark_stats_compare = (
 		a.confidence_interval_ns[0] <= b.confidence_interval_ns[1] &&
 		b.confidence_interval_ns[0] <= a.confidence_interval_ns[1];
 
-	// Significance requires both statistical significance (p < alpha)
-	// AND practical significance (percent_difference >= min_pct).
-	// With large n, the t-test finds p≈0 for any difference because
-	// SE = std_dev/sqrt(n) → 0. Gating on practical significance
-	// prevents system noise from being flagged as meaningful.
 	const significant = p_value < alpha && percent_difference >= min_pct;
 
 	// Generate recommendation

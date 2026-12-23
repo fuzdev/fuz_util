@@ -47,15 +47,11 @@ const STYLES: Record<StyleName, Style> = {
 
 /**
  * Styles text with ANSI SGR codes whatever the output stream is, writing the bytes Node's
- * `util.styleText` writes with `validateStream: false`. A nested style's close followed by more
- * text re-opens `format`, so `style_text_ansi('red', 'a' + style_text_ansi('cyan', 'b') + 'c')`
- * colors `c` red again.
+ * `util.styleText` writes with `validateStream: false`. Text after a nested style gets `format`
+ * again.
  *
- * Only a close of `format`'s own kind re-opens it: a color re-opens after a nested color, and
- * `bold` or `dim` after a nested `bold` or `dim`.
- *
- * It decides nothing about whether to color: pass it to `configure_print_colors` when coloring,
- * as decided by `log_colors_detect` or otherwise.
+ * To color the `print_*` functions, pass it to `configure_print_colors`, after a check such as
+ * `log_colors_detect`.
  *
  * @throws Error if `format` isn't a `StyleName`
  */
@@ -79,7 +75,7 @@ export let st: StyleText = (_, v) => v;
  * Sets `st`, which the `print_*` functions style with.
  *
  * @param s - the styler, such as `style_text_ansi`, or `null` or `undefined` for plain text
- * @returns the styler `st` now is
+ * @returns the new `st`
  */
 export const configure_print_colors = (s: StyleText | null | undefined): StyleText => {
 	st = s ?? ((_, v) => v);
@@ -122,14 +118,15 @@ export const print_number_with_separators = (v: string, separator = ','): string
 /** Formats a string in single quotes, escaping nothing in it. */
 export const print_string = (value: string): string => st('green', `'${value}'`);
 
+/** Formats a number without thousands separators. */
 export const print_number = (value: number): string => st('cyan', value + '');
 
 export const print_boolean = (value: boolean): string => st('yellow', value + '');
 
 /**
- * Formats a value by its type: an array item by item, and any other object as JSON, or like
- * `[object Object]` when `JSON.stringify` refuses it, as it does one holding a bigint. An array that
- * contains itself overflows the stack.
+ * Formats a value by its type: an array item by item, and any other object as JSON. An object
+ * that `JSON.stringify` refuses, such as a circular one or one holding a bigint, prints like
+ * `[object Object]`. An array that contains itself overflows the stack.
  */
 export const print_value = (value: unknown): string => {
 	if (Array.isArray(value)) {

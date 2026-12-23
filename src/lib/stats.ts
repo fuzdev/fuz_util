@@ -37,7 +37,7 @@ export const stats_median = (values: ReadonlyArray<number>): number => {
 /**
  * Calculate the population standard deviation of an array of numbers
  * (divides by n). For a sample standing in for a larger population, as with
- * timings, use `stats_std_dev_sample`.
+ * timings, use `stats_std_dev_sample`. It's NaN for an empty array.
  *
  * @param mean - the mean of `values`, when already computed
  */
@@ -64,7 +64,8 @@ export const stats_std_dev_sample = (values: ReadonlyArray<number>, mean?: numbe
 };
 
 /**
- * The population variance (divides by n), the square of `stats_std_dev`.
+ * The population variance (divides by n), the square of `stats_std_dev`. It's NaN for an empty
+ * array.
  *
  * @param mean - the mean of `values`, when already computed
  */
@@ -147,10 +148,7 @@ export const stats_ratio_deviation = (ratio: number): number => {
 	return Math.max(ratio, 1 / ratio) - 1;
 };
 
-/**
- * Deviation figures over pairs of values that measure the same thing, as fractions: 0.05
- * is 5%.
- */
+/** Deviation figures over pairs of values that measure the same thing, as fractions: 0.05 is 5%. */
 export interface StatsPairwiseDeviation {
 	/** How many pairs the figures are taken over. */
 	pairs: number;
@@ -194,6 +192,11 @@ export const stats_pairwise_deviation = (
 	};
 };
 
+/**
+ * The values, split into those kept and the outliers. Both arrays are in input order, unless
+ * `StatsOutliersMadOptions.outlier_keep_ratio` decided, which sorts them by distance from the
+ * median.
+ */
 export interface StatsOutlierResult {
 	/** The values kept. This can be the input array itself, so copy it before changing it. */
 	cleaned: Array<number>;
@@ -412,9 +415,8 @@ const T_CRITICAL_95_HIGH: ReadonlyArray<readonly [number, number]> = [
  * standard error a 95% confidence interval spans on each side of the mean.
  *
  * It's interpolated from a table and never below the true value, so an interval is never
- * narrower than it should be. For whole df it's less than 0.001 too high. For fractional
- * df, such as Welch's, it's up to 0.012 too high above df 3, 0.06 between 2 and 3, and 1.33
- * between 1 and 2.
+ * narrower than it should be. It's less than 0.001 too high for whole df. For fractional df,
+ * such as Welch's, it can be more, up to 1.33 below df 2.
  *
  * @param df - degrees of freedom, at least 1
  * @returns the critical value, 1.96 for infinite df, or NaN when `df` is below 1 or NaN
@@ -444,7 +446,7 @@ export const stats_t_critical_95 = (df: number): number => {
 export interface StatsConfidenceIntervalOptions {
 	/**
 	 * The multiple of the standard error on each side of the mean.
-	 * Defaults to `stats_t_critical_95` at n - 1 degrees of freedom.
+	 * @default stats_t_critical_95(n - 1)
 	 */
 	critical?: number;
 }
@@ -488,7 +490,6 @@ export const stats_confidence_interval_from_summary = (
 };
 
 // Hypothesis Testing Utilities
-// These functions support statistical significance testing (t-tests, p-values, etc.)
 
 export interface StatsWelchTTestResult {
 	/** Positive when the first mean is the larger. */
@@ -631,9 +632,7 @@ const T_DISTRIBUTION_NORMAL_ABOVE_DF = 1e7;
 /**
  * Two-tailed p-value of Student's t distribution. The sign of `t` makes no difference.
  *
- * When `t` is at least 1 in size, the error is under 1e-7 up to df 1e7, and under 1e-6 above,
- * where the normal distribution stands in. Close to `t` = 0, where the p-value is close
- * to 1, the error grows with df to about 2e-5 at 1e7.
+ * The error is under 3e-5, and under 1e-6 when `t` is at least 1 in size.
  *
  * @param df - degrees of freedom, not necessarily whole
  * @returns the p-value, or NaN when `df` is not positive

@@ -138,9 +138,7 @@ export const benchmark_warmup = async (
 	iterations: number,
 	async_hint?: boolean
 ): Promise<boolean> => {
-	// If we have an explicit hint, use it
 	if (async_hint !== undefined) {
-		// Still run warmup iterations for JIT
 		for (let i = 0; i < iterations; i++) {
 			const result = fn();
 			if (async_hint && is_promise(result)) {
@@ -167,9 +165,7 @@ export const benchmark_warmup = async (
 	return detected_async;
 };
 
-/**
- * A suite of tasks to measure one after another, and the results of its last run.
- */
+/** A suite of tasks to measure one after another, and the results of its last run. */
 export class Benchmark {
 	readonly #config: Required<Omit<BenchmarkConfig, 'on_iteration' | 'on_task_complete'>> &
 		Pick<BenchmarkConfig, 'on_iteration' | 'on_task_complete'>;
@@ -298,8 +294,7 @@ export class Benchmark {
 
 		// Locals to avoid per-iteration property lookups in the un-optimized path.
 		// `timer` and `on_iteration` come from the readonly `#config`, so they're
-		// stable for the suite's lifetime. `fn` and `name` are captured below
-		// after `setup()` runs, so setup is still allowed to mutate them.
+		// stable for the suite's lifetime.
 		const { timer, on_iteration } = this.#config;
 
 		const suite_start_ns = timer.now();
@@ -308,10 +303,7 @@ export class Benchmark {
 		const timings_ns: Array<number> = new Array(max_iterations);
 		let timing_count = 0;
 
-		// Resolved during warmup inside the try block, surfaced into
-		// `result.budget` after the loop. Declared out here so it survives the
-		// `try/finally` scope — the value is part of the result, not just
-		// loop-local state.
+		// Declared outside the `try` because `result.budget` needs it.
 		let async_resolved = false;
 
 		try {
@@ -482,7 +474,7 @@ export class Benchmark {
 
 	/**
 	 * The fastest and slowest tasks and the ratio between them, as three lines of text. With
-	 * a single result it's the first line alone.
+	 * a single result it's the first line alone, and with none it's `No results`.
 	 *
 	 * @example
 	 * ```ts
