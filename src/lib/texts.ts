@@ -28,16 +28,13 @@
  * digits, and `_` in a name. Plurals are objects keyed by plural category
  * rather than ICU syntax. A text with a `{count}` can have plural forms in any
  * language whatever its English is, so English can say `'{count} active'` and
- * Spanish `activa` / `activas`. A set stays data: a translator's export, a
- * coverage report, or a JSON twin for another language is a walk over it.
- * English is required, and every other language falls back to it. `draft` lists
- * the languages whose wording no person has reviewed.
+ * Spanish `activa` / `activas`. English is required, and every other language
+ * falls back to it.
  *
  * Write one whole sentence per text: a noun interpolated into a sentence
  * (`Delete {thing}`) can't take the agreement other languages need. A value
  * rendered as markup (a link, a bold name) is a placeholder all the same,
- * split around with `split_text`, which puts each named slot where the
- * language's wording does.
+ * split around with `split_text`.
  *
  * @module
  */
@@ -58,9 +55,8 @@ export type PluralForms = { other: string } & Partial<
 export type TextValue = string | PluralForms;
 
 /**
- * The shape a translation takes, given the English: forms for forms, a string
- * for a string — or forms, where the English has a `{count}` a language may
- * inflect for though English doesn't.
+ * The shape a translation takes, given the English: forms for forms, and a
+ * string for a string. Where the English string has a `{count}`, either will do.
  */
 export type TranslationOf<T extends TextValue> = T extends string
 	? 'count' extends PlaceholderNames<T>
@@ -114,7 +110,7 @@ export type AnyTextSet = Readonly<Record<string, AnyTextDef>> & {
 /** The keys of the texts of the set `S`. */
 type TextSetKey<S> = Exclude<keyof S, typeof TEXT_SET_MARK>;
 
-/** Marks `defs` itself as a text set. The mark isn't enumerable, so a spread copy loses it. */
+/** Marks `defs` itself as a text set. The mark isn't enumerable. */
 const mark_text_set = <T extends object>(defs: T): T =>
 	Object.defineProperty(defs, TEXT_SET_MARK, { value: true });
 
@@ -132,10 +128,10 @@ export type TextSetEnglish<S> = {
 };
 
 /**
- * Translations for every text of the set `S` into the languages `L`: each key
- * of `S` is required, holding its translations or `null` for none yet, so a
- * text `S` gains is a type error where an app translates rather than English
- * left silently in its pages.
+ * Translations for every text of the set `S` into the languages `L`. Each key of
+ * `S` is required, with `null` for none yet, so a text added to `S` is a type
+ * error until the app handles it. A language missing from an entry isn't an
+ * error, and reads as English.
  */
 export type TextTranslations<S, L extends string> = {
 	readonly [K in keyof TextSetEnglish<S>]: TextTranslation<TextSetEnglish<S>[K], L> | null;
@@ -161,10 +157,7 @@ export interface TextDefiners<L extends string> {
 	) => TextSet<TextSetEnglish<S>, L>;
 }
 
-/**
- * The definers for an app's languages `L`, named once so every translation's
- * locale is checked and no call names them again.
- */
+/** The definers for an app's languages `L`. */
 export const create_text_definers = <L extends string>(): TextDefiners<L> => ({
 	define_texts: (defs) => mark_text_set(defs) as never,
 	extend_texts: (set, translations) => {
@@ -249,6 +242,9 @@ export interface TextContext {
 	 * wordings. The English always uses `en`, whatever this is. Use `null` for a locale
 	 * `Intl` has no data for: its counts are then all `other` and ungrouped, where `Intl`
 	 * would format them as the runtime's default locale.
+	 *
+	 * A malformed tag, such as `pt_BR` for `pt-BR`, throws a `RangeError` when one of those
+	 * wordings is read with a count.
 	 */
 	readonly intl_tag: string | null;
 	/**
@@ -351,7 +347,7 @@ export const format_text = (
  * A text set read in whatever locale `get_context` returns at each call, so a
  * text called inside a reactive scope follows a locale held in state.
  *
- * @param get_context - called each time a text is; English when omitted
+ * @param get_context - English when omitted
  */
 export const create_texts = <S extends AnyTextSet>(
 	set: S,
@@ -373,15 +369,13 @@ export type TextPiece<T extends string = string> =
 const TEXT_SLOT_MARK = '\u0000';
 
 /**
- * Splits a text around values a component renders as markup of its own (a
- * link, a chip, code), which a text's string can't carry: calls `text` with
- * a marker in each slot's place, so the pieces come back in the order the
- * text's language puts them. A slot the text leaves out is missing from the
- * pieces; a slot it repeats comes back each time. Pass any other value in a
- * wrapper: `(p) => t.joined({...p, count})`.
+ * Splits a text around the values a component renders as markup, such as a link,
+ * in the order the text's language puts them. A slot the text leaves out is
+ * missing from the pieces, and one it repeats comes back each time.
  *
- * @param text - a text whose values are the slots
- * @param slots - the slot names, the text's value names
+ * Pass any other value in a wrapper: `(p) => t.invited({...p, count})`.
+ *
+ * @param slots - the names of the text's values to render as markup
  */
 export const split_text = <T extends string>(
 	text: (params: Record<T, string>) => string,

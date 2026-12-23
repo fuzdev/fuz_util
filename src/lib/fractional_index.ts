@@ -139,10 +139,7 @@ export const fractional_index_between = (
 	const base = mid_between(a, b);
 	const suffix = jitter ? jitter_suffix(random) : '';
 	const result = suffix === '' ? base : base + suffix;
-	// Enforce the cap on output, not just inputs: bounds within a few digits
-	// of the cap can push a generated key one digit (plus jitter) over it.
-	// Fail fast here with a clear cause rather than emitting a key the wire —
-	// or the next call's input validation — would later reject opaquely.
+	// bounds near the cap can push a generated key over it
 	if (result.length > FRACTIONAL_INDEX_LENGTH_MAX) {
 		throw new Error(
 			`fractional_index: generated key exceeds length cap (${result.length} > ${
@@ -154,10 +151,8 @@ export const fractional_index_between = (
 };
 
 /**
- * `n` keys in increasing order, all strictly between `a` and `b`. They are made by recursive
- * bisection and aren't evenly spaced.
- *
- * Bisection keeps them much shorter than appending one at a time with
+ * `n` keys in increasing order, all strictly between `a` and `b`, made by recursive bisection. For
+ * a thousand or more they are shorter on average than keys appended one at a time with
  * `fractional_index_between`.
  *
  * @throws Error if `n` is negative or not an integer, and wherever `fractional_index_between`
@@ -172,11 +167,7 @@ export const fractional_indices_between = (
 	if (n < 0 || !Number.isInteger(n)) {
 		throw new Error(`fractional_index: n must be a non-negative integer (got ${n})`);
 	}
-	// Validate the bracket regardless of `n`, so a structurally invalid
-	// bracket (bad alphabet, over-length, or `a >= b`) is always an error —
-	// matching `fractional_index_between` rather than being silently accepted
-	// at `n === 0`. A too-tight *gap* is feasibility, not structure, so it
-	// only surfaces once keys are actually generated below.
+	// before the return, so a bad bound throws even when `n` is 0
 	validate_bracket(a, b);
 	if (n === 0) return [];
 	const out: Array<string> = [];

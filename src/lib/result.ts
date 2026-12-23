@@ -1,8 +1,4 @@
-/**
- * A success or a failure, told apart by `ok`, each with its own fields beside it. Returning one
- * instead of throwing puts the expected failures in the type, and leaves exceptions for the
- * unexpected.
- */
+/** A success or a failure, told apart by `ok`, each with its own fields beside it. */
 export type Result<TValue = object, TError = object> =
 	({ ok: true } & TValue) | ({ ok: false } & TError);
 
@@ -41,8 +37,7 @@ export class ResultError extends Error {
 }
 
 /**
- * The opposite of `unwrap`, for a `Result` that the caller expects to have failed. It returns the
- * whole result, not one field of it.
+ * Returns a `Result` that the caller expects to have failed, the opposite of `unwrap`.
  *
  * @throws Error if `result.ok` is true
  */

@@ -31,12 +31,12 @@ export type Throttled<T extends (...args: Array<any>) => Promise<void>> = T & {
  * Wraps an async `cb` so that its calls never overlap, start at least `delay` after the last one
  * settled, and are merged when they come faster than that.
  *
- * A call made when `cb` is free to run, with none running and `delay` past, runs at once. Any other
- * call is queued until `cb` is free. Calls made in the meantime replace its arguments, don't restart
- * the wait, and return the same promise.
+ * Unless `when` says otherwise, a call made when `cb` is free to run, with none running and `delay`
+ * past, runs at once, and any other call is queued until `cb` is free. Calls made in the meantime
+ * replace its arguments, don't restart the wait, and return the same promise.
  *
- * With a `when` of `'trailing'` every call is queued, for at least `delay`. With `'leading'` none is:
- * a call made when `cb` isn't free is dropped, and returns the promise of the last one that ran.
+ * With a `when` of `'leading'`, a call made when `cb` isn't free is dropped, and returns the promise
+ * of the last one that ran.
  *
  * A promise settles as its call of `cb` does. Later calls still run after a rejection. A `cb` that
  * awaits a call it makes to the throttled function never settles, since that call waits for it.

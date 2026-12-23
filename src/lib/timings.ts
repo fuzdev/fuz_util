@@ -33,8 +33,9 @@ export class Timings {
 
 	/**
 	 * Starts timing `key`, and returns a function that stops it, records the time, and returns it.
-	 * While `key` is still running, another start of it is recorded as `key_2`, then `key_3`. Once it
-	 * has stopped, starting it again replaces its recorded time.
+	 * While `key` is still running, another start of it is recorded under the first of `key_2`,
+	 * `key_3`, and so on that isn't running. Starting a key that has stopped replaces its recorded
+	 * time, `key_2` included.
 	 *
 	 * Only the first call of the returned function stops anything. Another returns 0.
 	 */

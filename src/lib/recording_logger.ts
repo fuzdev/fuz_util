@@ -36,8 +36,7 @@ interface ChildOptions extends LoggerOptions {
 
 /**
  * A `Logger` that keeps what's logged, for a test to read, and writes it nowhere unless given a
- * `console`. Its `child` loggers
- * record to the same `records`.
+ * `console`. Its `child` loggers record to the same `records`.
  *
  * It records what its `level` lets through, `'debug'` unless `options` sets another, whatever
  * `configure_log_level` set.
@@ -67,7 +66,7 @@ export class RecordingLogger extends Logger {
 
 	/**
 	 * The text of each recorded call, its arguments joined with spaces, without the label or the
-	 * level's prefix. An object is `[object Object]`: read its `args` in `records` instead.
+	 * level's prefix. A plain object is `[object Object]`: read its `args` in `records` instead.
 	 *
 	 * @param method - only the calls of this one
 	 */

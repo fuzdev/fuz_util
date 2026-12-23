@@ -179,8 +179,9 @@ export const try_extract_conditional_chain = (
 
 // TODO cross-import tracing: resolve `import {x} from './constants.ts'` by reading
 // and parsing the imported module, extracting `export const` values. Would need path
-// resolution (`#lib` subpath imports, tsconfig paths), a Program-node variant of this function, and
-// cache invalidation when the imported file changes. Start with relative .ts/.js only.
+// resolution (`#lib` subpath imports, tsconfig paths), a variant of `build_static_bindings` for a
+// `Program` node, and cache invalidation when the imported file changes. Start with relative
+// .ts/.js only.
 
 /**
  * The top-level `const`s of both scripts whose values are static strings, by name, for reading
@@ -349,7 +350,7 @@ export const find_import_insert_position = (script: AST.Script): number => {
  * default imports come first, then one statement for each path with named imports.
  *
  * @param imports - keyed by local name, which for a named import is also the exported name
- * @param indent - what each line starts with, a tab when omitted
+ * @param indent - what each line starts with
  */
 export const generate_import_lines = (
 	imports: Map<string, PreprocessImportInfo>,

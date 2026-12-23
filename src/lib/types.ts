@@ -7,10 +7,10 @@ export type ClassConstructor<TInstance, TArgs extends Array<any> = Array<any>> =
 export type OmitStrict<T, K extends keyof T> = Pick<T, Exclude<keyof T, K>>;
 
 /**
- * Like `Pick` but works for type unions.
+ * `Pick` applied to each member of a union, with the keys of `K` that the member has. A member with
+ * none of them is dropped.
  *
  * @see https://stackoverflow.com/questions/75271774/creating-a-type-using-pick-with-a-type-that-is-defined-as-a-union-of-types
- * @see https://stackoverflow.com/users/5770132/oblosys
  */
 export type PickUnion<T, K extends KeyofUnion<T>> = T extends unknown
 	? K & keyof T extends never
@@ -18,12 +18,7 @@ export type PickUnion<T, K extends KeyofUnion<T>> = T extends unknown
 		: Pick<T, K & keyof T>
 	: never;
 
-/**
- * Like `keyof` but works for type unions.
- *
- * @see https://stackoverflow.com/questions/75271774/creating-a-type-using-pick-with-a-type-that-is-defined-as-a-union-of-types
- * @see https://stackoverflow.com/users/5770132/oblosys
- */
+/** The keys of every member of a union, where `keyof` gives only those that all members share. */
 export type KeyofUnion<T> = T extends unknown ? keyof T : never;
 
 // these were thrown together quickly - is there a better way to do this?
