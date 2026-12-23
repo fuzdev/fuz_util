@@ -8,7 +8,6 @@ import { describe, test, assert } from 'vitest';
 
 import {
 	fetch_value,
-	serialize_cache,
 	to_fetch_value_cache_key,
 	type FetchValueCache,
 	type FetchValueOptions
@@ -218,8 +217,8 @@ describe('the cache', () => {
 			{},
 			{ token: 'a' },
 			{ token: 'b' },
-			{ request: { headers: { 'x-api-key': 'a' } } },
-			{ request: { headers: { 'x-api-key': 'b' } } },
+			{ request: { headers: { 'accept-language': 'en' } } },
+			{ request: { headers: { 'accept-language': 'es' } } },
 			{ request: { headers: { accept: 'text/plain' } } }
 		];
 		const { fetch } = create_fetch(...requests.map((_, i) => json(i)));
@@ -236,20 +235,6 @@ describe('the cache', () => {
 			}
 		}
 		assert.strictEqual(cache.size, requests.length);
-	});
-
-	test('takes a token and the header it makes for the same request, and saves neither', async () => {
-		const cache: FetchValueCache = new Map();
-		const { fetch } = create_fetch(json(1));
-		const options = { cache, fetch, return_early_from_cache: true };
-		await fetch_value(URL_A, { ...options, token: 'secret' });
-		const second = await fetch_value(URL_A, {
-			...options,
-			request: { headers: { Authorization: 'Bearer secret' } }
-		});
-		assert.ok(second.ok);
-		assert.strictEqual(second.value, 1);
-		assert.notInclude(serialize_cache(cache), 'secret');
 	});
 
 	test('keys a request with no headers or token by its method, URL and params alone', async () => {

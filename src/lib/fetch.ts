@@ -3,8 +3,8 @@ import type { Flavored } from '@fuzdev/fuz_schema/schema.ts';
 
 import type { Logger } from './log.ts';
 import type { Result } from './result.ts';
-import { json_stringify_deterministic } from './json.ts';
 import { hash_sha256 } from './hash.ts';
+import { json_stringify_deterministic } from './json.ts';
 
 const DEFAULT_GITHUB_API_ACCEPT_HEADER = 'application/vnd.github+json';
 const DEFAULT_GITHUB_API_VERSION_HEADER = '2022-11-28';
@@ -31,24 +31,35 @@ export interface FetchValueOptions<TValue, TParams = undefined> {
 	token?: string | null;
 	/**
 	 * Holds the values of successful responses, for the caller to keep and share between calls.
+	 * Calls share the stored value itself, so don't change it.
 	 *
-	 * The key is the method, the URL, `params`, and a hash of `token` and `request.headers`
-	 * (`to_fetch_value_cache_key`), so requests with different ones never share an entry. Requests
-	 * that differ in anything else, such as `parse`, `request.body`, or credentials that a browser or
-	 * your `fetch` adds, do share one, so give them separate caches. A header that changes with every
-	 * request, such as a request id, means the cache is never used.
+	 * The key is the method, the URL, `params`, and a hash of `token` and these of `request.headers`:
+	 * `accept`, `accept-language`, `content-type`, and `x-github-api-version`.
+	 * Requests that differ in anything else, such as `parse` or the cookies a browser adds, share an
+	 * entry, so give them separate caches.
 	 *
-	 * The hash needs `crypto.subtle`, so in a browser a request with a `token` or headers rejects
-	 * unless the page is a secure context, such as HTTPS or localhost.
+	 * A request skips the cache, with a warning to `log`, when it has any other header, a method other
+	 * than `GET`, `HEAD`, or `POST`, or any option in `request` but `method`, `headers`, and `signal`,
+	 * such as `body` or `credentials`. Only a 200 or a 203 is stored, and not with
+	 * `cache-control: no-store`. Another successful response removes the entry, and so does a
+	 * 304 with `no-store`. A failed one leaves it.
+	 *
+	 * The URL and `params` are stored as plain text, so don't cache a request that has a secret in
+	 * them. The hash needs a secure context in a browser, such as HTTPS or localhost.
 	 */
 	cache?: FetchValueCache | null;
 	/**
-	 * Whether to return a cached value without a request, however old it is. When `false`, the
-	 * request carries the cached `etag` or `last-modified`, and the cached value is returned when
-	 * the server answers 304.
+	 * Whether to return a cached value without a request, however old it is, so that a repeated
+	 * `POST` isn't sent. When `false`, a `GET` or `HEAD` carries the cached `etag` or
+	 * `last-modified`, and the cached value is returned when the server answers 304. A `POST` is
+	 * sent again as it was, and so is a request that was redirected.
 	 * @default false
 	 */
 	return_early_from_cache?: boolean; // TODO name?
+	/**
+	 * Logs each request and response. Headers are logged by name, with the values of a few that hold
+	 * no secret, and URLs without their query or hash. A secret in the URL's path is logged.
+	 */
 	log?: Logger;
 	/**
 	 * The `fetch` to call, required so the network is always handed in:
@@ -70,39 +81,59 @@ export interface FetchValueOptions<TValue, TParams = undefined> {
  *
  * @throws Error on a 429, to halt a caller that would go on making requests. A rate limit
  * signalled by another status, such as 403, is a failed result.
- * @mutates options.cache - stores the parsed value of each successful response
+ * @mutates options.cache - stores the parsed value of a successful response, or removes the entry
+ * it outdates
  */
 export const fetch_value = async <TValue = any, TParams = undefined>(
 	url: string | URL,
 	options: FetchValueOptions<TValue, TParams>
 ): Promise<Result<{ value: TValue; headers: Headers }, { status: number; message: string }>> => {
-	const { request, params, parse, token, cache, return_early_from_cache, log, fetch } = options;
+	const { request, params, parse, token, return_early_from_cache, log, fetch } = options;
 
-	const url_obj = typeof url === 'string' ? new URL(url) : url;
+	// copy `url` here, and write `params` out below, before the first `await`: the caller may change
+	// either right after the call
+	const url_obj = to_url(url);
 	const url_str = url_obj.href;
+	const url_printed = print_url(url_obj);
+	if (url_obj.username || url_obj.password) {
+		// `Request` refuses these too, with a message that has the password
+		throw TypeError('url includes credentials: ' + url_printed);
+	}
 
 	const method = request?.method?.toUpperCase() ?? (params ? 'POST' : 'GET');
 
-	const headers = new Headers(request?.headers);
-	if (token && !headers.has('authorization')) {
-		headers.set('authorization', 'Bearer ' + token);
-	}
+	const body =
+		request?.body ?? (method === 'GET' || method === 'HEAD' ? null : JSON.stringify(params ?? {}));
+
+	const headers = to_request_headers(request?.headers);
 
 	// local cache?
-	let cached;
-	let key;
-	if (cache) {
-		key = await to_fetch_value_cache_key(url_str, params, method, headers);
-		cached = cache.get(key);
-		if (return_early_from_cache && cached) {
-			log?.info('[fetch_value] cached locally and returning early', url_str);
-			log?.debug('[fetch_value] cached value', cached);
-			return { ok: true, value: cached.value, headers: to_cached_headers(cached) };
+	const skipped_for = options.cache ? to_uncached_part(method, headers, request) : null;
+	const cache = skipped_for === null ? options.cache : null;
+	if (skipped_for !== null) {
+		log?.warn('[fetch_value] skipping the cache for the ' + skipped_for, url_printed);
+	}
+
+	if (token && !headers.has('authorization')) {
+		try {
+			headers.set('authorization', 'Bearer ' + token);
+		} catch {
+			throw TypeError('token is not a valid header value'); // the original's message has the token
 		}
 	}
 
-	const body =
-		request?.body ?? (method === 'GET' || method === 'HEAD' ? null : JSON.stringify(params ?? {}));
+	let cached: FetchValueCacheItem | undefined;
+	let key = '';
+	if (cache) {
+		key = await to_fetch_value_cache_key(url_str, params, method, headers);
+		cached = cache.get(key);
+		// a URL can end with the text that `params` add to the key of another
+		if (cached?.url !== url_str) cached = undefined;
+		if (return_early_from_cache && cached) {
+			log?.info('[fetch_value] cached locally and returning early', url_printed);
+			return { ok: true, value: cached.value, headers: to_cached_headers(cached) };
+		}
+	}
 
 	if (!headers.has('accept')) {
 		headers.set(
@@ -120,34 +151,43 @@ export const fetch_value = async <TValue = any, TParams = undefined>(
 	if (typeof body === 'string' && !headers.has('content-type')) {
 		headers.set('content-type', 'application/json');
 	}
-	const etag = cached?.etag;
-	if (etag && !headers.has('if-none-match')) {
-		headers.set('if-none-match', etag);
-	} else {
-		// fall back to last-modified, ignoring if there's an etag
-		const last_modified = cached?.last_modified;
-		if (last_modified && !headers.has('if-modified-since')) {
-			headers.set('if-modified-since', last_modified);
-		}
+
+	const send = async (validator: [name: string, value: string] | null): Promise<Response> => {
+		const sent_headers = new Headers(headers);
+		if (validator) sent_headers.set(...validator);
+		const req = new Request(url_str, { ...request, headers: sent_headers, method, body });
+		log?.info('[fetch_value] fetching url with headers', url_printed);
+		log?.debug('[fetch_value] fetching with headers', print_headers(sent_headers));
+		const res = await fetch(req); // don't catch network errors
+		log?.info(
+			'[fetch_value] fetched',
+			url_printed,
+			res.status,
+			print_ratelimit_headers(res.headers)
+		);
+		log?.debug('[fetch_value] fetched', print_headers(res.headers));
+		return res;
+	};
+
+	let validator = cached ? to_validator(cached, method) : null;
+	let res = await send(validator);
+	if (validator && res.status === 304 && res.redirected) {
+		// the validator isn't from the URL that answered, so the 304 says nothing about `cached`
+		validator = null;
+		res = await send(validator);
 	}
-
-	const req = new Request(url_obj, { ...request, headers, method, body });
-
-	log?.info('[fetch_value] fetching url with headers', url);
-	log?.debug('[fetch_value] fetching with headers', print_headers(headers));
-	const res = await fetch(req); // don't catch network errors
-	log?.info('[fetch_value] fetched', url, res.status, print_ratelimit_headers(res.headers));
-	log?.debug('[fetch_value] fetched', Object.fromEntries(res.headers.entries()));
 
 	// throw on ratelimit
 	if (res.status === 429) {
-		throw Error('ratelimited exceeded fetching url ' + url);
+		throw Error('ratelimited exceeded fetching url ' + url_printed);
 	}
 
 	// return from cache if it hits
 	if (res.status === 304) {
-		if (!cached) throw Error('unexpected 304 status without a cached value');
-		log?.info('[fetch_value] cache hit', url);
+		if (!cached || !validator)
+			throw Error('unexpected 304 status for a request that asked about no cached value');
+		log?.info('[fetch_value] cache hit', url_printed);
+		if (has_no_store(res.headers)) cache?.delete(key);
 		return { ok: true, value: cached.value, headers: to_cached_headers(cached) };
 	}
 
@@ -155,26 +195,39 @@ export const fetch_value = async <TValue = any, TParams = undefined>(
 		return { ok: false, status: res.status, message: res.statusText };
 	}
 
+	// before the body is read, which can throw
+	const storable = is_storable(res);
+	if (!storable) cache?.delete(key);
+
 	const content_type = res.headers.get('content-type');
+
 	const has_body = method !== 'HEAD' && res.status !== 204 && res.status !== 205;
 
-	const fetched = has_body
-		? await (!content_type || content_type.includes('json') ? res.json() : res.text()) // TODO hacky
-		: undefined;
+	let fetched;
+	try {
+		fetched = has_body
+			? await (!content_type || content_type.includes('json') ? res.json() : res.text()) // TODO hacky
+			: undefined;
+	} catch (error) {
+		if ((error as Error | null)?.name !== 'SyntaxError') throw error;
+		// the original's message quotes the body
+		throw SyntaxError(`invalid JSON in the ${res.status} response fetching url ${url_printed}`);
+	}
 
 	const parsed = parse ? parse(fetched) : fetched;
-	log?.debug('[fetch_value] fetched json', url, parsed);
 
-	if (key) {
-		const result: FetchValueCacheItem = {
+	if (cache && storable) {
+		// a redirect's validators are for the URL it led to, which can change
+		const etag = res.redirected ? null : res.headers.get('etag');
+		const last_modified = res.redirected ? null : res.headers.get('last-modified');
+		cache.set(key, {
 			key,
 			url: url_str,
 			params,
 			value: parsed,
-			etag: res.headers.get('etag'),
-			last_modified: res.headers.get('etag') ? null : res.headers.get('last-modified') // fall back to last-modified, ignoring if there's an etag
-		};
-		cache!.set(key, result);
+			etag,
+			last_modified: etag ? null : last_modified // fall back to last-modified, ignoring if there's an etag
+		});
 	}
 
 	return { ok: true, value: parsed, headers: res.headers };
@@ -192,18 +245,109 @@ const to_cached_headers = (cached: FetchValueCacheItem): Headers => {
 	return headers;
 };
 
-/** The headers whose values are safe to log. Any other can hold a credential, such as `x-api-key`. */
-const LOGGED_HEADERS: ReadonlySet<string> = new Set([
+/** The header that asks the server whether `cached` is still current, or `null` to ask in full. */
+const to_validator = (
+	cached: FetchValueCacheItem,
+	method: string
+): [name: string, value: string] | null => {
+	// on another method a server answers a matching `if-none-match` with a 412
+	if (method !== 'GET' && method !== 'HEAD') return null;
+	if (cached.etag) return ['if-none-match', cached.etag];
+	if (cached.last_modified) return ['if-modified-since', cached.last_modified];
+	return null;
+};
+
+/** The methods that use the cache. A repeated `PUT`, `PATCH`, or `DELETE` has to be sent. */
+const CACHED_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'POST']);
+
+/** The options in `request` that the cache key holds or that don't change the response. */
+const CACHED_OPTIONS: ReadonlySet<string> = new Set(['method', 'headers', 'signal']);
+
+/**
+ * The first part of a request that keeps it from the cache, by name, or `null` when it can use it.
+ * The key leaves out the other headers and options, so a request with one would get another's value.
+ */
+const to_uncached_part = (
+	method: string,
+	headers: Headers,
+	request: RequestInit | undefined
+): string | null => {
+	if (!CACHED_METHODS.has(method)) return 'method ' + method;
+	for (const name of headers.keys()) {
+		if (!KEYED_HEADERS.has(name)) return 'header ' + name;
+	}
+	for (const [name, value] of Object.entries(request ?? {})) {
+		if (value != null && !CACHED_OPTIONS.has(name)) return 'option ' + name;
+	}
+	return null;
+};
+
+/** Other statuses, such as a 202 or a 206, can hold something other than the whole answer. */
+const is_storable = (res: Response): boolean =>
+	(res.status === 200 || res.status === 203) && !has_no_store(res.headers);
+
+/** Whether `cache-control` has the directive `no-store`. */
+const has_no_store = (headers: Headers): boolean =>
+	(headers.get('cache-control') ?? '')
+		.split(',')
+		.some((directive) => directive.trim().toLowerCase() === 'no-store');
+
+/** Throws without the text of an invalid `url` that can hold a secret, which `URL`'s error has. */
+const to_url = (url: string | URL): URL => {
+	try {
+		return new URL(url);
+	} catch {
+		const text = String(url);
+		// credentials can't be told apart in a URL that doesn't parse
+		throw TypeError('invalid url' + (text.includes('@') ? '' : ': ' + text.split(/[?#]/)[0]));
+	}
+};
+
+/** Throws without the value of an invalid header, which the message of `Headers` has. */
+const to_request_headers = (init: HeadersInit | undefined): Headers => {
+	try {
+		return new Headers(init);
+	} catch (error) {
+		if ((error as Error | null)?.name !== 'TypeError') throw error;
+		throw TypeError('request.headers has an invalid name or value');
+	}
+};
+
+/** `url` without the parts that can hold a secret: the credentials, the query, and the hash. */
+const print_url = (url: URL): string => {
+	const printed = new URL(url);
+	printed.username = '';
+	printed.password = '';
+	printed.search = '';
+	printed.hash = '';
+	return printed.href;
+};
+
+/**
+ * The request headers whose values are in the cache key. Each picks or shapes the response, and
+ * holds no secret. A conditional header or a `range` doesn't belong here: what it gets back isn't
+ * the whole answer.
+ */
+const KEYED_HEADERS: ReadonlySet<string> = new Set([
 	'accept',
+	'accept-language',
 	'content-type',
-	'if-modified-since',
-	'if-none-match',
 	'x-github-api-version'
+]);
+
+/**
+ * The headers whose values are logged. An `etag` is left out because it is an opaque value that can
+ * identify a user.
+ */
+const PRINTED_HEADERS: ReadonlySet<string> = new Set([
+	...KEYED_HEADERS,
+	'if-modified-since',
+	'last-modified'
 ]);
 
 const print_headers = (headers: Headers): Record<string, string> =>
 	Object.fromEntries(
-		Array.from(headers, ([k, v]) => [k, LOGGED_HEADERS.has(k) ? v : '[REDACTED]'])
+		Array.from(headers, ([name, value]) => [name, PRINTED_HEADERS.has(name) ? value : '[REDACTED]'])
 	);
 
 const print_ratelimit_headers = (headers: Headers): string => {
@@ -246,8 +390,8 @@ const KEY_SEPARATOR = '::';
 /**
  * The key `fetch_value` caches a response by.
  *
- * @param headers - the caller's own headers and token, which go in as a SHA-256 hash, so a saved cache
- * doesn't hold them. The URL and `params` go in as they are.
+ * @param headers - the caller's own headers, with a `token` as its `authorization` header. They go in
+ * as a SHA-256 hash, so a saved cache doesn't hold them. The URL and `params` go in as they are.
  */
 export const to_fetch_value_cache_key = async (
 	url: string,
