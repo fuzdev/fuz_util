@@ -32,6 +32,41 @@ describe('debounce', () => {
 		assert.deepStrictEqual(cb.mock.calls, [['b'], ['c']]);
 	});
 
+	test('waits out a `delay` longer than a timer can', async () => {
+		const max_timer = 2 ** 31 - 1;
+		const cb = vi.fn<() => void>();
+		const fn = debounce(cb, { delay: max_timer + 10 });
+		void fn();
+		await vi.advanceTimersByTimeAsync(max_timer + 9);
+		assert.strictEqual(cb.mock.calls.length, 0);
+		await vi.advanceTimersByTimeAsync(1);
+		assert.strictEqual(cb.mock.calls.length, 1);
+
+		// past the first timer, a call, `cancel`, and `flush` still clear the one that waits
+		void fn();
+		await vi.advanceTimersByTimeAsync(max_timer + 5);
+		void fn();
+		await vi.advanceTimersByTimeAsync(max_timer + 5);
+		fn.cancel();
+		assert.strictEqual(vi.getTimerCount(), 0);
+		void fn();
+		await vi.advanceTimersByTimeAsync(max_timer + 5);
+		await fn.flush();
+		assert.strictEqual(vi.getTimerCount(), 0);
+		assert.strictEqual(cb.mock.calls.length, 2);
+	});
+
+	test('a `delay` of `Infinity` runs only on `flush`', async () => {
+		const cb = vi.fn<() => void>();
+		const fn = debounce(cb, { delay: Infinity });
+		void fn();
+		await vi.advanceTimersByTimeAsync(2 ** 32);
+		assert.strictEqual(cb.mock.calls.length, 0);
+		await fn.flush();
+		assert.strictEqual(cb.mock.calls.length, 1);
+		assert.strictEqual(vi.getTimerCount(), 0);
+	});
+
 	test('settles as `cb` does, and later calls run after a rejection', async () => {
 		const outcomes = [() => Promise.reject(new Error('broke')), () => wait(5)];
 		const fn = debounce(() => outcomes.shift()!(), { delay: 10 });

@@ -111,6 +111,34 @@ describe('stops and merges that come late', () => {
 		assert.isNumber([...timings.entries()][0]![1]);
 	});
 
+	test('a time merged onto a running key is summed when the key stops', () => {
+		const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+		try {
+			const other = new Timings();
+			const stop_other = other.start('a');
+			now.mockReturnValue(30);
+			stop_other();
+
+			const timings = new Timings();
+			const stop = timings.start('a');
+			timings.merge(other);
+			timings.merge(other);
+			assert.strictEqual(timings.get('a'), 0);
+			assert.deepStrictEqual([...timings.entries()], [['a', undefined]]);
+			now.mockReturnValue(35);
+			assert.strictEqual(stop(), 5);
+			assert.strictEqual(timings.get('a'), 65);
+
+			// starting again replaces the whole sum
+			const stop_again = timings.start('a');
+			now.mockReturnValue(37);
+			stop_again();
+			assert.strictEqual(timings.get('a'), 2);
+		} finally {
+			now.mockRestore();
+		}
+	});
+
 	test('merging a running key keeps the time recorded for it', () => {
 		const recorded = new Timings();
 		recorded.start('a')();

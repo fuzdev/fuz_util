@@ -26,6 +26,8 @@ export class Timings {
 
 	readonly #timings: Map<TimingsKey, number | undefined> = new Map();
 	readonly #stopwatches: Map<TimingsKey, Stopwatch> = new Map();
+	/** Times merged onto keys that are running, added when each key stops. */
+	readonly #merged: Map<TimingsKey, number> = new Map();
 
 	constructor(decimals?: number) {
 		this.decimals = decimals;
@@ -61,7 +63,8 @@ export class Timings {
 		if (this.#stopwatches.get(key) !== stopwatch) return 0; // TODO maybe warn?
 		this.#stopwatches.delete(key);
 		const timing = stopwatch();
-		this.#timings.set(key, timing);
+		this.#timings.set(key, timing + (this.#merged.get(key) ?? 0));
+		this.#merged.delete(key);
 		return timing;
 	}
 
@@ -79,10 +82,15 @@ export class Timings {
 
 	/**
 	 * Adds the times in `timings` to these, summing those with the same key. A key still running in
-	 * `timings` adds nothing to a time recorded here.
+	 * `timings` adds nothing to a time recorded here. A time merged onto a key still running here is
+	 * added when that key stops.
 	 */
 	merge(timings: Timings): void {
 		for (const [key, timing] of timings.entries()) {
+			if (this.#stopwatches.has(key)) {
+				if (timing !== undefined) this.#merged.set(key, (this.#merged.get(key) ?? 0) + timing);
+				continue;
+			}
 			const existing = this.#timings.get(key);
 			this.#timings.set(key, timing === undefined ? existing : (existing ?? 0) + timing);
 		}

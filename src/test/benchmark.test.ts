@@ -2,6 +2,7 @@ import { describe, test, assert } from 'vitest';
 
 import { Benchmark } from '#lib/benchmark.ts';
 import { wait } from '#lib/async.ts';
+import { assert_rejects } from '#lib/testing.ts';
 import type { Timer } from '#lib/time.ts';
 
 describe('Benchmark', () => {
@@ -236,6 +237,23 @@ describe('Benchmark', () => {
 			}
 			// Teardown should be called because of finally block
 			assert.isTrue(teardown_called);
+		});
+
+		test("the first error is kept when teardown throws after it, and teardown's own rejects", async () => {
+			const fail = (message: string) => (): never => {
+				throw new Error(message);
+			};
+			const cases: Array<[expected: string, setup: () => void, fn: () => void]> = [
+				['setup error', fail('setup error'), () => {}],
+				['fn error', () => {}, fail('fn error')],
+				['teardown error', () => {}, () => {}]
+			];
+			for (const [expected, setup, fn] of cases) {
+				const bench = new Benchmark({ duration_ms: 1, min_iterations: 1, warmup_iterations: 1 });
+				bench.add({ name: 'task', setup, fn, teardown: fail('teardown error') });
+				const error = await assert_rejects(() => bench.run());
+				assert.strictEqual(error.message, expected);
+			}
 		});
 
 		test('setup can mutate task.fn and task.name before measurement', async () => {

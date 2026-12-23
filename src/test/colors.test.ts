@@ -96,6 +96,13 @@ test('parse_hsl_string error on invalid string', () => {
 	assert.throws(() => parse_hsl_string('rgb(255, 0, 0)'), /invalid HSL string/);
 });
 
+test('parse_hsl_string needs a separator between the hue and the saturation', () => {
+	assert.throws(() => parse_hsl_string('hsl(12050% 50%)'), /invalid HSL string/);
+	assert.throws(() => parse_hsl_string('12050% 50%'), /invalid HSL string/);
+	// a `%` already ends its number, as in CSS
+	assert.deepEqual(parse_hsl_string('hsl(120 50%50%)'), [120, 0.5, 0.5]);
+});
+
 test('achromatic colors (r=g=b)', () => {
 	// Pure gray: rgb_to_hsl should return s=0
 	const hsl = rgb_to_hsl(128, 128, 128);
@@ -136,6 +143,10 @@ test('hsl hues are degrees across the primaries', () => {
 	assert.deepEqual(hsl_to_rgb(120, 1, 0.5), [0, 255, 0]);
 	assert.deepEqual(hsl_to_rgb(240, 1, 0.5), [0, 0, 255]);
 	assert.deepEqual(hsl_to_rgb(360, 1, 0.5), [255, 0, 0]); // a full turn wraps to red
+});
+
+test('a hue just under a full turn rounds to 0, not 360', () => {
+	assert.deepEqual(rgb_to_hsl(255, 0, 1e-15), [0, 1, 0.5]);
 });
 
 test('hsl_to_rgb wraps any hue angle', () => {

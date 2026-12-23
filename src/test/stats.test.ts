@@ -125,6 +125,18 @@ describe('stats_percentile', () => {
 		assert.strictEqual(stats_percentile([10, 5, 1], 1.0), 10);
 	});
 
+	test('stats_percentile: agrees with the median on infinite values', () => {
+		for (const values of [
+			[Infinity, Infinity],
+			[-Infinity, -Infinity],
+			[-Infinity, 5],
+			[5, Infinity],
+			[-Infinity, Infinity]
+		]) {
+			assert.deepEqual(stats_percentile(values, 0.5), stats_median(values), `${values}`);
+		}
+	});
+
 	test('stats_percentile: NaN for p outside 0 to 1', () => {
 		for (const p of [95, 1.5, -0.5, -1, NaN]) {
 			assert.isNaN(stats_percentile([1, 2, 3], p));

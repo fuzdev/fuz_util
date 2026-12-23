@@ -247,7 +247,8 @@ export class Benchmark {
 	/**
 	 * Runs the tasks one at a time, in the order they were added, and replaces the results of
 	 * the run before. When a task throws, this rejects with its error, the tasks after it
-	 * don't run, and `results` has the ones that finished.
+	 * don't run, and `results` has the ones that finished. An error from `teardown` is dropped
+	 * when the task threw another before it.
 	 *
 	 * The tasks share a process, so code they have in common is still cold for the first of
 	 * them. That can raise its mean, mostly when it takes few samples with little warmup. To
@@ -362,12 +363,15 @@ export class Benchmark {
 					}
 				}
 			}
-		} finally {
-			// Always run teardown
-			if (task.teardown) {
-				await task.teardown();
+		} catch (error) {
+			try {
+				await task.teardown?.();
+			} catch {
+				// the first error is the one to report
 			}
+			throw error;
 		}
+		await task.teardown?.();
 
 		// Right-size: `length =` doesn't reliably shrink V8's backing store, so
 		// we copy and let the over-allocated original GC.

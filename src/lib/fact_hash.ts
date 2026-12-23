@@ -3,7 +3,8 @@
  * returns as bare hex.
  *
  * Importing this module imports `hash_blake3.ts` and its WASM, so in a browser await
- * `blake3_ready` before hashing. Code that only validates a hash imports `hash_schemas.ts`.
+ * `blake3_ready` before hashing. Code that only validates a fact hash imports
+ * `hash_schemas.ts`.
  *
  * @module
  */

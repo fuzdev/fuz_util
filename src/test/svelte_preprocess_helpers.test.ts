@@ -1017,6 +1017,31 @@ describe('resolve_component_names', () => {
 		assert.equal(names.get('Mdz')!.import_node, names.get('helper')!.import_node);
 	});
 
+	const template_shadows: Array<[label: string, template: string]> = [
+		['a snippet parameter', '{#snippet s(Mdz)}<Mdz content="x" />{/snippet}'],
+		['an each item', '{#each items as Mdz}<Mdz content="x" />{/each}'],
+		['a destructured each item', '{#each items as { Mdz }}<Mdz content="x" />{/each}'],
+		['an await value', '{#await p then Mdz}<Mdz content="x" />{/await}'],
+		['a const tag', '{#if ok}{@const Mdz = other}<Mdz content="x" />{/if}'],
+		['a let directive', '<Foo let:Mdz><Mdz content="x" /></Foo>']
+	];
+	test.each(template_shadows)(
+		'leaves out an import the template declares again: %s',
+		(_label, template) => {
+			const ast = parse(
+				`<script>
+	import Mdz from '@fuzdev/fuz_ui/Mdz.svelte';
+	import Other from '@fuzdev/fuz_ui/Mdz.svelte';
+</script>
+<Mdz content="y" />
+${template}`,
+				{ modern: true }
+			);
+			const names = resolve_component_names(ast, ['@fuzdev/fuz_ui/Mdz.svelte']);
+			assert.deepEqual([...names.keys()], ['Other']);
+		}
+	);
+
 	test('returns empty map for side-effect-only import with no specifiers', () => {
 		const ast = parse(`<script lang="ts">import '@fuzdev/fuz_ui/Mdz.svelte';</script>`, {
 			modern: true

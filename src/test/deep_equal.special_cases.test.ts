@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { describe, test, assert } from 'vitest';
 
 import { deep_equal } from '#lib/deep_equal.ts';
@@ -199,6 +200,24 @@ describe('special cases', () => {
 				view1.setUint32(0, 42);
 				view2.setUint32(0, 43);
 				assert.ok(!deep_equal(view1, view2));
+			});
+
+			class SubclassedView extends DataView<ArrayBuffer> {}
+			class MeasuredView extends DataView<ArrayBuffer> {
+				get length(): number {
+					return this.byteLength;
+				}
+			}
+			const ForeignView: typeof DataView = runInNewContext('DataView');
+			test.each([
+				['a subclass', SubclassedView],
+				['a subclass with a `length`', MeasuredView],
+				['another realm', ForeignView]
+			])('from %s', (_label, View) => {
+				const create = (...bytes: Array<number>) => new View(new Uint8Array(bytes).buffer);
+				assert.ok(deep_equal(create(1, 2), create(1, 2)));
+				assert.ok(!deep_equal(create(1, 2), create(1, 3)));
+				assert.ok(!deep_equal(create(1, 2), create(1, 2, 3)));
 			});
 
 			test('with different byteLength', () => {

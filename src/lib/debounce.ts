@@ -49,7 +49,15 @@ export const debounce = <TArgs extends Array<any>>(
 			}
 			deferred.resolve();
 		};
-		waiting = { deferred, timeout: setTimeout(run, delay), run };
+		const start_timer = (remaining: number): ReturnType<typeof setTimeout> => {
+			// a longer timer overflows and fires at once, so a longer `delay` takes several
+			const ms = Math.min(remaining, 2 ** 31 - 1);
+			return setTimeout(() => {
+				if (remaining > ms) waiting!.timeout = start_timer(remaining - ms);
+				else void run();
+			}, ms);
+		};
+		waiting = { deferred, timeout: start_timer(delay), run };
 		return deferred.promise;
 	};
 

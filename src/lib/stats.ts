@@ -99,7 +99,11 @@ export const stats_percentile = (values: ReadonlyArray<number>, p: number): numb
 
 	// Linear interpolation between the two nearest values
 	const fraction = index - lower;
-	return sorted[lower]! + fraction * (sorted[upper]! - sorted[lower]!);
+	const low = sorted[lower]!;
+	const high = sorted[upper]!;
+	// weighed apart, since the form below is NaN whenever `low` is infinite
+	if (!Number.isFinite(low)) return low * (1 - fraction) + high * fraction;
+	return low + fraction * (high - low);
 };
 
 /** The coefficient of variation, `std_dev / mean`. It's NaN when the mean is 0. */

@@ -44,6 +44,15 @@ describe('format_text', () => {
 		assert.strictEqual(format_text(texts.members, HT), 'Members');
 	});
 
+	test.each(['constructor', 'toString', 'draft'])(
+		'a locale named %s, which is no language, falls back to English',
+		(locale) => {
+			const context: TextContext = { locale, intl_tag: 'en' };
+			assert.strictEqual(format_text(texts.members, context), 'Members');
+			assert.strictEqual(format_text(texts.joined, context, { date: 'May 3' }), 'Joined May 3');
+		}
+	);
+
 	test('placeholders substitute', () => {
 		assert.strictEqual(format_text(texts.joined, ES, { date: 'mayo' }), 'Se unió el mayo');
 	});
@@ -72,6 +81,23 @@ describe('format_text', () => {
 		assert.strictEqual(
 			format_text(texts.member_count, ES, { count: 1000000 }),
 			'1.000.000 integrantes'
+		);
+	});
+
+	test('inherited values are kept beside a numeric `count`', () => {
+		class Params {
+			#place = 'X';
+			#count = 1000;
+			get place(): string {
+				return this.#place;
+			}
+			get count(): number {
+				return this.#count;
+			}
+		}
+		assert.strictEqual(
+			format_text(texts.files_left, EN, new Params() as never),
+			'1,000 files left in X'
 		);
 	});
 

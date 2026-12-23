@@ -9,7 +9,7 @@ import { round } from './maths.ts';
 export type Hsl = [Hue, Saturation, Lightness];
 /**
  * A hue angle in degrees, the unit CSS uses for both `hsl()` and `oklch()`.
- * Conversions accept any angle and return one in [0, 360], where 360 comes only from rounding.
+ * Conversions accept any angle and return one in [0, 360).
  */
 export type Hue = Flavored<number, 'Hue'>;
 /** An HSL saturation, from 0 to 1. */
@@ -91,7 +91,7 @@ export const rgb_to_hsl = (r: number, g: number, b: number): Hsl => {
 				h = (r2 - g2) / d + 4;
 				break;
 		}
-		h *= 60;
+		h = (h * 60) % 360; // a hue just under a full turn can round up to it
 	}
 	return [h, round(s, 2), round(l, 2)];
 };
@@ -145,7 +145,7 @@ export const hex_string_to_hsl = (hex: string): Hsl => {
 	return rgb_to_hsl(rgb[0], rgb[1], rgb[2]);
 };
 
-const HSL_STRING_MATCHER = /^(hsl\()?\s*(\d+),?\s*(\d+)%,?\s*(\d+)%/;
+const HSL_STRING_MATCHER = /^(hsl\()?\s*(\d+)[,\s]\s*(\d+)%,?\s*(\d+)%/;
 
 /**
  * Parses `hsl(120 50% 50%)`, also with commas or without the `hsl(`, but not `hsla(`. The numbers

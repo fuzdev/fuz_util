@@ -102,10 +102,11 @@ export const deep_equal = (a: unknown, b: unknown): boolean => {
 
 	// TypedArrays: specialized fast path (no recursion needed - elements are always primitives)
 	// ArrayBuffer.isView() catches TypedArrays (Uint8Array, Int32Array, Float64Array, etc.)
-	// DataView is also caught by isView but needs special handling (no indexed access)
+	// DataView is also caught by isView but needs special handling (no indexed access).
+	// It's told by its `getUint8`, so subclasses and other realms' views count too.
 	if (ArrayBuffer.isView(a)) {
 		// DataView: compare byte-by-byte using getUint8
-		if (a_ctor === DataView) {
+		if ('getUint8' in a) {
 			const byte_len = (a as DataView).byteLength;
 			if ((b as DataView).byteLength !== byte_len) return false;
 			for (let i = 0; i < byte_len; i++) {

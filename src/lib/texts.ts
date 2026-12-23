@@ -300,10 +300,18 @@ const PLACEHOLDER_PATTERN = /\{(\w+)\}/g;
 export const interpolate = (
 	text: string,
 	params: Readonly<Record<string, TextParam>> | undefined
+): string => interpolate_with_count(text, params, undefined);
+
+/** `interpolate`, with `count` written as `formatted_count` when that is given. */
+const interpolate_with_count = (
+	text: string,
+	params: Readonly<Record<string, TextParam>> | undefined,
+	formatted_count: string | undefined
 ): string =>
 	params === undefined
 		? text
 		: text.replace(PLACEHOLDER_PATTERN, (match, name: string) => {
+				if (name === 'count' && formatted_count !== undefined) return formatted_count;
 				const value =
 					name in Object.prototype && !Object.hasOwn(params, name) ? undefined : params[name];
 				return value === undefined ? match : String(value);
@@ -322,10 +330,12 @@ export const format_text = (
 	context: TextContext,
 	params?: Readonly<Record<string, TextParam>>
 ): string => {
+	const { locale } = context;
+	// `draft` is the one key of a text that isn't a language
 	const own =
-		context.locale === 'en'
-			? undefined
-			: (def as unknown as Record<string, unknown>)[context.locale];
+		locale !== 'en' && locale !== 'draft' && Object.hasOwn(def, locale)
+			? (def as unknown as Record<string, unknown>)[locale]
+			: undefined;
 	const translated = own !== undefined && own !== null;
 	const text = translated ? (own as TextValue) : def.en;
 	const intl_tag = translated ? context.intl_tag : TEXT_CONTEXT_EN.intl_tag;
@@ -337,9 +347,10 @@ export const format_text = (
 		const category = typeof count === 'number' ? select_plural(intl_tag, count) : 'other';
 		chosen = text[category] ?? text.other;
 	}
-	return interpolate(
+	return interpolate_with_count(
 		context.transform ? context.transform(chosen) : chosen,
-		typeof count === 'number' ? { ...params, count: format_count(intl_tag, count) } : params
+		params,
+		typeof count === 'number' ? format_count(intl_tag, count) : undefined
 	);
 };
 

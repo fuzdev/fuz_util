@@ -701,7 +701,8 @@ interface BenchmarkResult {
 
 **Error handling**: If a benchmark task throws an error during setup, warmup, or
 measurement, the error propagates immediately and stops the benchmark run. The
-`teardown` function (if defined) still runs via `finally` to ensure cleanup.
+`teardown` function (if defined) still runs to ensure cleanup, and an error it
+throws then is dropped in favor of the first.
 
 ```ts
 try {

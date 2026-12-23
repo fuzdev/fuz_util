@@ -217,22 +217,27 @@ export const build_static_bindings = (ast: AST.Root): Map<string, string> => {
 		}
 	}
 	// after both scripts, whose own values the template can't change
-	const template_patterns: Array<unknown> = [];
-	collect_template_patterns(ast.fragment, template_patterns);
-	delete_declared_names(bindings, template_patterns);
+	delete_template_names(bindings, ast);
 	return bindings;
 };
 
 /**
  * Deletes the names that `patterns` declare. A name that is only read in a pattern, such as in a
- * default value, is deleted too, which costs a static value but never gives a wrong one.
+ * default value, is deleted too, which leaves work for the runtime but never gives a wrong result.
  */
-const delete_declared_names = (bindings: Map<string, string>, patterns: Array<unknown>): void => {
-	for (const name of bindings.keys()) {
+const delete_declared_names = (names: Map<string, unknown>, patterns: Array<unknown>): void => {
+	for (const name of names.keys()) {
 		if (patterns.some((p) => p === name || has_identifier_in_tree(p, name))) {
-			bindings.delete(name);
+			names.delete(name);
 		}
 	}
+};
+
+/** Deletes the names that the template declares (`delete_declared_names`). */
+const delete_template_names = (names: Map<string, unknown>, ast: AST.Root): void => {
+	const patterns: Array<unknown> = [];
+	collect_template_patterns(ast.fragment, patterns);
+	delete_declared_names(names, patterns);
 };
 
 /** The identifiers and destructuring patterns that a script's statement declares. */
@@ -301,6 +306,9 @@ const collect_template_patterns = (node: unknown, patterns: Array<unknown>): voi
  * remove each import. An aliased import is under its alias. Namespace and type-only imports are
  * left out.
  *
+ * A name that the template declares again, such as a snippet parameter, is left out for the whole
+ * component, as in `build_static_bindings`.
+ *
  * @param component_imports - import paths, matched exactly
  */
 export const resolve_component_names = (
@@ -324,6 +332,7 @@ export const resolve_component_names = (
 			}
 		}
 	}
+	delete_template_names(names, ast);
 	return names;
 };
 
