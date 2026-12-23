@@ -1,5 +1,68 @@
 # @fuzdev/fuz_util
 
+## 0.89.0
+
+### Minor Changes
+
+- Update dependencies (BREAKING CHANGES) ([44a990b](https://github.com/fuzdev/fuz_util/commit/44a990b))
+  
+  Breaking dependency changes:
+  - svelte-docinfo: 0.20.1 → 0.24.0 (minor)
+- fix: `fetch_value` caches by `token` and `request.headers` too ([1ac18e5](https://github.com/fuzdev/fuz_util/commit/1ac18e5))
+  
+  - with a shared cache, a request with one token could be answered with what another token got
+  - the cache key has a SHA-256 hash of `token` and of the headers `accept`, `accept-language`, `content-type`, and `x-github-api-version`; a request with any other header, or with an option in `request` but `method`, `headers`, and `signal`, skips the cache and logs a warning
+  - a request with neither a token nor headers keeps its key, so other entries of a saved cache are fetched again; it still reads the old entries, whoever they were fetched for, so delete a cache file that was filled with a `token`, `request.headers`, or `request.body`
+  - in a browser, a cached request with a token or headers needs a secure context (HTTPS or localhost), and rejects without one
+  - a URL that ends in the text of another request's `params` no longer gets that request's entry
+  - `to_fetch_value_cache_key` is now async, and takes the headers
+- fix: correct edge cases across the helpers ([1ac18e5](https://github.com/fuzdev/fuz_util/commit/1ac18e5))
+  
+  - `throttle` queues a call that `cb` makes before its first `await`, instead of overlapping it, and surfaces the rejection of a call that a queued one waits on
+  - `map_concurrent_settled` rejects when its iterable throws, instead of never settling, and all three concurrency helpers start nothing after an abort from inside `fn` or the iterable, reject when a generator throws as the last calls finish, and close a generator they stop taking from
+  - `fetch_value` returns `undefined` for a `HEAD`, a 204 and a 205, reads `request.method` in any case, and leaves the content type of a body that isn't a string to `Request`
+  - `topological_sort` reports a cycle that exists, and finds it in linear time
+  - `json_stringify_deterministic` keeps an own `__proto__` key
+  - `should_exclude_path` answers the same each time for a `RegExp` with the `g` or `y` flag
+  - `print_error` takes `null`, `undefined` and symbols, `UnreachableError` takes symbols, and `print_value` takes symbols and prints an object that `JSON.stringify` refuses as `[object Object]` instead of throwing
+  - `print_ms`, `print_number_with_separators`, `format_number` and `time_format_adaptive` format negative numbers and long fractions correctly
+  - `truncate` returns a string that fits even when the suffix wouldn't, and `levenshtein_distance` counts past 65,535
+  - `Timings.merge` keeps a recorded time when the other's is still running, and an old stop function leaves a later start of its key alone
+  - `is_editable` and `is_interactive` count `contenteditable="plaintext-only"`, and `is_iframed` is `true` when reading the top window throws
+- feat: `is_key_composing` in `dom.ts` answers whether an input method holds a keyboard event's key, Safari's Enter included, so a handler can leave it alone ([551a610](https://github.com/fuzdev/fuz_util/commit/551a610))
+- feat: `RecordingLogger` in `recording_logger.ts` is a `Logger` that keeps what is logged for a test to read, its children's included, and replaces `create_mock_logger` and `MockLogger` ([1ac18e5](https://github.com/fuzdev/fuz_util/commit/1ac18e5))
+  
+  - `log.error_calls` held each call's first argument: `log.texts('error')` has every argument joined as text, and `log.records` has them as they were
+  - its methods aren't `vi.fn()` mocks
+- refactor: remove `create_deferred`, `Deferred`, and the `GR` constants ([1ac18e5](https://github.com/fuzdev/fuz_util/commit/1ac18e5))
+  
+  - use `Promise.withResolvers` and `PromiseWithResolvers` in place of the first two
+  - `GR` and its powers, such as `GR_2i`, have no replacement
+- feat: `throttle` spaces calls by `delay`, and `debounce` is new ([1ac18e5](https://github.com/fuzdev/fuz_util/commit/1ac18e5))
+  
+  - `delay` is now the least time from when one call settles to when the next runs, so a call made in that time waits its turn instead of running at once, or is dropped with a `when` of `'leading'`
+  - `debounce` in `debounce.ts` runs once calls have stopped for `delay`, with `cancel` to drop the waiting call: use it in place of `throttle` where each call should restart the wait
+  - both have `flush`, which runs the waiting call without the rest of its wait, such as to save as a page hides
+  - a save that ran at once can now wait out `delay`, so call `flush` as the page hides
+- fix: declare `vitest` as an optional peer dependency, which `testing.ts` imports ([1ac18e5](https://github.com/fuzdev/fuz_util/commit/1ac18e5))
+
+### Patch Changes
+
+- fix: `fetch_value` uses `cache` only for a response that can answer a later call ([4dfb610](https://github.com/fuzdev/fuz_util/commit/4dfb610))
+  
+  - Only `GET`, `HEAD`, and `POST` use the cache, so a repeated `PUT`, `PATCH`, or `DELETE` is always sent, with a warning.
+  - A redirected response is stored without its `etag` or `last-modified`, so without `return_early_from_cache` it is fetched in full each time. A 304 from a URL that now redirects is not trusted: the request is sent again in full.
+  - Only a 200 or a 203 without `cache-control: no-store` is stored, so a 202 is not returned as the answer. Another successful response removes the older entry.
+  - A cached `POST` is sent again without `if-none-match`, which a server can answer with a 412.
+  - A 304 to a request that sent no `etag` or `last-modified` of an entry throws.
+- fix: `fetch_value` keeps secrets out of its logs and error messages ([4dfb610](https://github.com/fuzdev/fuz_util/commit/4dfb610))
+  
+  - URLs are printed without their query or hash.
+  - Request and response headers are logged by name, with values only for `accept`, `accept-language`, `content-type`, `if-modified-since`, `last-modified`, and `x-github-api-version`.
+  - Fetched and cached values are no longer logged at `debug`.
+  - The errors for an invalid URL, a URL with credentials, an invalid `token` or header, and a body that is not JSON no longer quote the secret in it. The last one names the status of the response.
+- fix: `json_stringify_deterministic` writes boxed primitives as `JSON.stringify` does. The text and any hash of data that holds one, or an own `__proto__` key, change, and of no other data. ([5f73333](https://github.com/fuzdev/fuz_util/commit/5f73333))
+
 ## 0.88.0
 
 ### Minor Changes
