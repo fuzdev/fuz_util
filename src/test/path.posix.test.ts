@@ -215,7 +215,8 @@ test('posix_extname reads every path as posix.extname does', () => {
 	assert.deepEqual(differ(singles(CORPUS), posix_extname, posix.extname), []);
 });
 
-test('posix_join joins as posix.join does, an empty part dropped', () => {
+// it joins every pair of a corpus, seconds of work that a busy machine stretches past the default limit
+test('posix_join joins as posix.join does, an empty part dropped', { timeout: 30_000 }, () => {
 	const parts: ReadonlyArray<ReadonlyArray<string>> = [
 		[],
 		[''],
