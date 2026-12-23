@@ -33,13 +33,14 @@ export const json_type_of = (value: Json): JsonType | undefined => {
  * Writes `data` as JS source, the expression `JSON.parse('…')`. For large data V8 parses that faster
  * than an object literal.
  *
- * The source is broken when a string or key in `data` has a `"`, a `\`, or a control character such
- * as a newline: evaluating it throws or gives different data.
- *
  * @param stringify - must return JSON
  */
 export const json_embed = <T>(data: T, stringify: (data: T) => string = JSON.stringify): string =>
-	`JSON.parse('${stringify(data).replaceAll("'", "\\'").replaceAll('\n', '\\\n')}')`;
+	`JSON.parse('${stringify(data)
+		.replaceAll('\\', '\\\\')
+		.replaceAll("'", "\\'")
+		.replaceAll('\r', '\\r')
+		.replaceAll('\n', '\\\n')}')`;
 
 /**
  * Like `JSON.stringify` with object keys in a fixed order at every depth, so the order they were

@@ -308,7 +308,8 @@ export const interpolate = (
 	params === undefined
 		? text
 		: text.replace(PLACEHOLDER_PATTERN, (match, name: string) => {
-				const value = params[name];
+				const value =
+					name in Object.prototype && !Object.hasOwn(params, name) ? undefined : params[name];
 				return value === undefined ? match : String(value);
 			});
 

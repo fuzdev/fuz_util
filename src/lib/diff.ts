@@ -60,8 +60,8 @@ export interface DiffHunk {
 /**
  * Changed-character ranges from an intra-line diff of one paired
  * remove/add line. Ranges are `[start, end)` offsets into the respective
- * line's text, in order and non-adjacent. Offsets count UTF-16 code units, so
- * a range can split a surrogate pair: `😀` to `😁` marks only the second half.
+ * line's text, in order and non-adjacent. Offsets count UTF-16 code units. A
+ * range splits a surrogate pair only with a `join_gap` of 0.
  */
 export interface DiffSegments {
 	a_ranges: Array<[number, number]>;
@@ -95,7 +95,9 @@ export interface DiffSegmentsOptions {
 	 * Changed ranges separated by at most this many matched characters merge
 	 * (per side, with the matched characters absorbed into the range) —
 	 * avoids fragmented emphasis when a rewrite happens to match stray
-	 * characters. 0 keeps exact ranges.
+	 * characters. 0 keeps exact ranges, compared by UTF-16 code unit instead
+	 * of code point: `😀` to `😁` marks only the second half of the surrogate
+	 * pair.
 	 *
 	 * @default 2
 	 */
@@ -673,6 +675,8 @@ const PATCH_HEADER_PREFIXES = [
  */
 const EMPTY_NO_NEWLINE = 'a no-newline marker on an empty line, which git never prints';
 
+const SECOND_FILE = "a second file's header, but this parses one file";
+
 /**
  * Parses a run of at most 15 decimal digits (no sign, spaces, or exponent), so
  * the result is a safe integer, or returns `null`.
@@ -719,9 +723,8 @@ const parse_hunk_header = (line: string): DiffEdit | null => {
  * only, so `\r` stays in line text as in `diff_lines`.
  *
  * Fails on text that isn't a consistent patch, as when a hunk's lines don't
- * match its header's counts. Pass one file at a time: a second file fails after
- * a hunk, but after headers with no hunks its hunks are returned as if they
- * were the first file's. git prints a file replaced by a symlink as two.
+ * match its header's counts. Pass one file at a time. git prints a file replaced
+ * by a symlink as two, which fails.
  *
  * The patch must be exact text: with git, `--no-textconv`, `--no-ext-diff`,
  * and `--no-color`, and no `--word-diff`. Options that ignore whitespace or lines
@@ -754,6 +757,7 @@ export const diff_hunks_parse = (
 	let hunk_row = 0; // the open hunk's header row
 	let hunk_changed = false; // the open hunk has a removed or added line
 	let last: DiffLine | null = null;
+	const headers: Set<string> = new Set(); // prefixes seen: a file has each at most once, `diff ` first
 	for (let r = 0; r < rows.length; r++) {
 		const row = rows[r]!;
 		if (hunk !== null && (a_left > 0 || b_left > 0)) {
@@ -850,11 +854,16 @@ export const diff_hunks_parse = (
 			if (row.startsWith('Binary files ') || row === 'GIT binary patch') {
 				return { ok: false, kind: 'binary', message: `line ${r + 1}: a binary patch` };
 			}
-			if (PATCH_HEADER_PREFIXES.some((prefix) => row.startsWith(prefix))) continue;
-			return invalid(r, 'expected a file header or a hunk header');
+			const header = PATCH_HEADER_PREFIXES.find((prefix) => row.startsWith(prefix));
+			if (header === undefined) return invalid(r, 'expected a file header or a hunk header');
+			if (headers.has(header) || (header === 'diff ' && headers.size > 0)) {
+				return invalid(r, SECOND_FILE);
+			}
+			headers.add(header);
+			continue;
 		}
 		if (PATCH_HEADER_PREFIXES.some((prefix) => row.startsWith(prefix))) {
-			return invalid(r, "a second file's header, but this parses one file");
+			return invalid(r, SECOND_FILE);
 		}
 		return invalid(r, 'a line past the count in its hunk headers');
 	}
@@ -890,6 +899,26 @@ const join_ranges = (
 	return out;
 };
 
+const SURROGATE_PAIR = /[\u{10000}-\u{10ffff}]/u;
+
+/** Diffs `a` and `b` by code point, with each op's `count` in UTF-16 code units. */
+const code_point_ops = (a: string, b: string, max_cost: number): Array<DiffEditOp> => {
+	const a_points = Array.from(a, (c) => c.codePointAt(0)!);
+	const b_points = Array.from(b, (c) => c.codePointAt(0)!);
+	const ops = diff_ops(Int32Array.from(a_points), Int32Array.from(b_points), max_cost);
+	let ai = 0;
+	let bi = 0;
+	return ops.map(({ type, count }) => {
+		const points = type === 'add' ? b_points : a_points;
+		const start = type === 'add' ? bi : ai;
+		let units = count;
+		for (let i = start; i < start + count; i++) if (points[i]! > 0xffff) units++;
+		if (type !== 'add') ai += count;
+		if (type !== 'remove') bi += count;
+		return { type, count: units };
+	});
+};
+
 /**
  * Computes intra-line changed-character ranges for one paired remove/add
  * line — char-level greedy Myers. Returns `null` when the pair reads as a
@@ -916,12 +945,16 @@ export const diff_segments = (
 	for (let i = 0; i < a.length; i++) a_codes[i] = a.charCodeAt(i);
 	const b_codes = new Int32Array(b.length);
 	for (let i = 0; i < b.length; i++) b_codes[i] = b.charCodeAt(i);
-	const ops = diff_ops(a_codes, b_codes, max_cost);
+	let ops = diff_ops(a_codes, b_codes, max_cost);
 	let matched = 0;
 	for (const op of ops) {
 		if (op.type === 'same') matched += op.count;
 	}
 	if ((2 * matched) / (a.length + b.length) < min_similarity) return null;
+	// after the similarity check, so `join_gap` never changes whether the result is `null`
+	if (join_gap > 0 && (SURROGATE_PAIR.test(a) || SURROGATE_PAIR.test(b))) {
+		ops = code_point_ops(a, b, max_cost);
+	}
 	const a_ranges: Array<[number, number]> = [];
 	const b_ranges: Array<[number, number]> = [];
 	let ai = 0;

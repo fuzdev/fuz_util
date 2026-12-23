@@ -434,6 +434,105 @@ describe('diff_segments', () => {
 		});
 	});
 
+	test('a joined range never splits a surrogate pair', () => {
+		// one pair's halves differ in the second code unit, then in the first
+		for (const [a, b] of [
+			['x😀y', 'x😁y'],
+			['x😀y', 'x🨀y']
+		] as const) {
+			assert.deepEqual(diff_segments(a, b), { a_ranges: [[1, 3]], b_ranges: [[1, 3]] });
+		}
+		// `join_gap` counts what is left between whole code points
+		assert.deepEqual(diff_segments('😀 = 😀;', '😁 = 😁;', { join_gap: 1 }), {
+			a_ranges: [
+				[0, 2],
+				[5, 7]
+			],
+			b_ranges: [
+				[0, 2],
+				[5, 7]
+			]
+		});
+		assert.deepEqual(diff_segments('a😀b😀z', 'a😁b😁z', { join_gap: 1 }), {
+			a_ranges: [[1, 6]],
+			b_ranges: [[1, 6]]
+		});
+	});
+
+	test('an emoji removed or added beside another marks only itself', () => {
+		// the two share a first half, so the code units of the edit straddle them
+		assert.deepEqual(diff_segments('done 👍👎 ok', 'done 👎 ok'), {
+			a_ranges: [[5, 7]],
+			b_ranges: []
+		});
+		assert.deepEqual(diff_segments('done 👎 ok', 'done 👍👎 ok'), {
+			a_ranges: [],
+			b_ranges: [[5, 7]]
+		});
+		// 🔔 and 🤔 share their second half
+		assert.deepEqual(diff_segments('1 🤔🔔', '2 🤔🔔🤔'), {
+			a_ranges: [[0, 1]],
+			b_ranges: [
+				[0, 1],
+				[6, 8]
+			]
+		});
+		assert.deepEqual(diff_segments('1 see 🔔🤔 ok', '2 see 🔔 ok'), {
+			a_ranges: [
+				[0, 1],
+				[8, 10]
+			],
+			b_ranges: [[0, 1]]
+		});
+	});
+
+	test('a replaced emoji is marked when it shares a half with its replacement', () => {
+		// 🔔 and 🤔 share their second half, 😀 and 🔔 their first
+		assert.deepEqual(diff_segments('see 😀🔔 now', 'see 😁🤔 now'), {
+			a_ranges: [[4, 8]],
+			b_ranges: [[4, 8]]
+		});
+	});
+
+	test('two emoji are both marked when neither is left', () => {
+		// 🔔 is the first half of 👍 and the second of 🤔
+		assert.deepEqual(diff_segments('see 👍🤔 now', 'see 🔔 now'), {
+			a_ranges: [[4, 8]],
+			b_ranges: [[4, 6]]
+		});
+	});
+
+	test('an emoji is marked when two others hold its halves', () => {
+		// 😀 is the first half of 🔔 and the second of 🨀
+		assert.deepEqual(diff_segments('see 😀 now', 'see 🔔🨀 now'), {
+			a_ranges: [[4, 6]],
+			b_ranges: [[4, 8]]
+		});
+		// 😁 stays, so it is marked on neither side
+		assert.deepEqual(diff_segments('-- 😁🤔 --', '-- 🔔😁 --'), {
+			a_ranges: [[5, 7]],
+			b_ranges: [[3, 5]]
+		});
+	});
+
+	test('join_gap 0 counts code units, and can split a surrogate pair', () => {
+		assert.deepEqual(diff_segments('x😀y', 'x😁y', { join_gap: 0 }), {
+			a_ranges: [[2, 3]],
+			b_ranges: [[2, 3]]
+		});
+		// an emoji removed beside another is not marked whole either
+		assert.deepEqual(diff_segments('done 👍👎 ok', 'done 👎 ok', { join_gap: 0 }), {
+			a_ranges: [[6, 8]],
+			b_ranges: []
+		});
+	});
+
+	test('join_gap never changes whether the result is null', () => {
+		// half the code units match, and no code point does
+		assert.deepEqual(diff_segments('😀', '😁'), { a_ranges: [[0, 2]], b_ranges: [[0, 2]] });
+		assert.isNotNull(diff_segments('😀', '😁', { join_gap: 0 }));
+	});
+
 	test('changed-char total matches the edit distance on the classic case', () => {
 		const result = diff_segments('abcabba', 'cbabac', { min_similarity: 0, join_gap: 0 });
 		assert.isNotNull(result);

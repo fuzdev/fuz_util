@@ -125,6 +125,21 @@ describe('interpolate', () => {
 		assert.strictEqual(interpolate('a {b} c', undefined), 'a {b} c');
 	});
 
+	test('a name every object inherits is left as written when it has no value', () => {
+		assert.strictEqual(interpolate('{constructor} {toString}', {}), '{constructor} {toString}');
+		assert.strictEqual(interpolate('{constructor}', { constructor: 'x' }), 'x');
+	});
+
+	test('a value from a class getter fills its placeholder', () => {
+		class Person {
+			#name = 'Ada';
+			get name(): string {
+				return this.#name;
+			}
+		}
+		assert.strictEqual(interpolate('hi {name}', new Person() as never), 'hi Ada');
+	});
+
 	test('a number substitutes as its string', () => {
 		assert.strictEqual(interpolate('{n}!', { n: 3 }), '3!');
 	});

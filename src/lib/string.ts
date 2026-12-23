@@ -76,10 +76,19 @@ export const count_graphemes = (str: string): number =>
 	count_iterator(new Intl.Segmenter().segment(str));
 
 /**
- * Strips the ANSI escape sequences made of `ESC[`, digits and semicolons, and a letter, which
- * covers the usual colors and styles. Others are left in, such as an OSC 8 hyperlink.
+ * ECMA-48 control sequences (`ESC[`), and the operating system commands (`ESC]`) that a BEL or
+ * an `ESC\` ends with no C0 control character before it.
  */
-export const strip_ansi = (str: string): string => str.replaceAll(/\x1B\[[0-9;]*[a-zA-Z]/g, ''); // eslint-disable-line no-control-regex
+// eslint-disable-next-line no-control-regex
+const ANSI_PATTERN = /\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x00-\x1F]*(?:\x07|\x1B\\))/g;
+
+/**
+ * Strips the ANSI escape sequences that start with `ESC[`, such as colors and cursor modes, or
+ * with `ESC]`, such as OSC 8 hyperlinks, whose text stays. Others are left in, and so is an
+ * `ESC]` sequence with a newline or another C0 control character before its end, or with no
+ * end.
+ */
+export const strip_ansi = (str: string): string => str.replaceAll(ANSI_PATTERN, '');
 
 /**
  * Stringifies a value like `JSON.stringify`, but a bigint gets an `n` suffix, like `1n`, and a value that
@@ -92,13 +101,19 @@ export const stringify = (value: unknown): string =>
 	typeof value === 'bigint' ? value + 'n' : (JSON.stringify(value) ?? String(value));
 
 /**
+ * The BMP characters that take two columns: the blocks Unicode's UAX #11 gives an East Asian
+ * Width of wide or fullwidth, and the symbols shown as emoji by default.
+ */
+const WIDE_PATTERN =
+	/[\u1100-\u115F\u2329\u232A\u2630-\u2637\u268A-\u268F\u2E80-\u303E\u3041-\u3247\u3250-\uA4C6\uA960-\uA97C\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6B\uFF01-\uFF60\uFFE0-\uFFE6]|\p{Emoji_Presentation}/u;
+
+/**
  * Estimates how many columns a string takes in a terminal. The sequences that `strip_ansi`
  * removes take 0, as do newlines and other control characters, and a tab takes 4.
  *
- * It's a rough guess for the rest. The main block of CJK ideographs, the symbols from U+2600
- * to U+27BF, and any grapheme of more than one UTF-16 code unit take 2, which covers most
- * emoji. Everything else takes 1. So kana, hangul, fullwidth forms, and "⭐" are counted too
- * narrow, and "✓" and a letter with a combining accent too wide.
+ * Wide characters take 2, such as CJK ideographs, kana, hangul, fullwidth forms, and the
+ * symbols shown as emoji by default. So does any grapheme of more than one UTF-16 code unit,
+ * which is too wide for some, such as a letter with a combining accent. Everything else takes 1.
  */
 export const string_display_width = (str: string): number => {
 	// Strip ANSI codes first (they have 0 display width)
@@ -120,23 +135,8 @@ export const string_display_width = (str: string): number => {
 			continue;
 		}
 
-		// Emoji and other wide characters (rough heuristic)
-		// - Most emoji are in range 0x1F300-0x1FAFF
-		// - Some are in 0x2600-0x27BF (misc symbols)
-		// - CJK characters 0x4E00-0x9FFF also double-width
-		// - Grapheme clusters with multiple code points (like ZWJ sequences) are typically emoji
-		if (
-			segment.length > 1 || // More than one UTF-16 code unit (astral characters, ZWJ sequences)
-			(code >= 0x1f300 && code <= 0x1faff) ||
-			(code >= 0x2600 && code <= 0x27bf) ||
-			(code >= 0x1f600 && code <= 0x1f64f) ||
-			(code >= 0x1f680 && code <= 0x1f6ff) ||
-			(code >= 0x4e00 && code <= 0x9fff) // CJK
-		) {
-			width += 2;
-		} else {
-			width += 1;
-		}
+		// more than one UTF-16 code unit is typically an emoji (astral characters, ZWJ sequences)
+		width += segment.length > 1 || WIDE_PATTERN.test(segment) ? 2 : 1;
 	}
 	return width;
 };

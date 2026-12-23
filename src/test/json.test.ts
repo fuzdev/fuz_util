@@ -46,7 +46,7 @@ describe('json_type_of', () => {
 
 describe('json_embed', () => {
 	test('escapes double quotes', () => {
-		assert.strictEqual(json_embed('hello"world'), `JSON.parse('"hello\\"world"')`);
+		assert.strictEqual(json_embed('hello"world'), `JSON.parse('"hello\\\\"world"')`);
 	});
 
 	test('escapes single quotes', () => {
@@ -107,13 +107,13 @@ describe('json_embed', () => {
 	});
 
 	test('escapes backslashes', () => {
-		assert.strictEqual(json_embed('path\\to\\file'), `JSON.parse('"path\\\\to\\\\file"')`);
+		assert.strictEqual(json_embed('path\\to\\file'), `JSON.parse('"path\\\\\\\\to\\\\\\\\file"')`);
 	});
 
 	test('handles strings with actual newlines', () => {
 		const stringWithNewline = 'line1\nline2';
 		const result = json_embed(stringWithNewline);
-		assert.strictEqual(result, `JSON.parse('"line1\\nline2"')`);
+		assert.strictEqual(result, `JSON.parse('"line1\\\\nline2"')`);
 	});
 
 	test('embeds complex nested structures', () => {
@@ -124,19 +124,22 @@ describe('json_embed', () => {
 	test('handles tab characters', () => {
 		const stringWithTab = 'hello\tworld';
 		const result = json_embed(stringWithTab);
-		assert.strictEqual(result, `JSON.parse('"hello\\tworld"')`);
+		assert.strictEqual(result, `JSON.parse('"hello\\\\tworld"')`);
 	});
 
 	test('handles carriage returns', () => {
 		const stringWithCr = 'line1\rline2';
 		const result = json_embed(stringWithCr);
-		assert.strictEqual(result, `JSON.parse('"line1\\rline2"')`);
+		assert.strictEqual(result, `JSON.parse('"line1\\\\rline2"')`);
 	});
 
 	test('handles mixed special characters', () => {
 		const mixed = 'it\'s a\n"test"\twith\rspecial chars';
 		const result = json_embed(mixed);
-		assert.strictEqual(result, `JSON.parse('"it\\'s a\\n\\"test\\"\\twith\\rspecial chars"')`);
+		assert.strictEqual(
+			result,
+			`JSON.parse('"it\\'s a\\\\n\\\\"test\\\\"\\\\twith\\\\rspecial chars"')`
+		);
 	});
 
 	test('round-trip preserves data integrity', () => {
@@ -147,7 +150,8 @@ describe('json_embed', () => {
 			{ name: 'number', data: 42 },
 			{ name: 'boolean', data: true },
 			{ name: 'null', data: null },
-			{ name: 'nested', data: { a: { b: { c: [1, { d: 2 }] } } } }
+			{ name: 'nested', data: { a: { b: { c: [1, { d: 2 }] } } } },
+			{ name: 'escapes', data: { 'a"\\\'\n\r\t\0\u2028': '"\\\'\n\r\t\0\u2028' } }
 		];
 
 		for (const { name, data } of testCases) {
@@ -155,6 +159,17 @@ describe('json_embed', () => {
 			// eslint-disable-next-line no-eval -- Testing that embedded JSON parses correctly
 			const parsed = eval(embedded);
 			assert.deepStrictEqual(parsed, data, `Round-trip failed for ${name}`);
+		}
+	});
+
+	test('round-trips text a custom serializer formats over several lines', () => {
+		const data = { a: 'x\ny', b: ["'", '\\'] };
+		for (const newline of ['\n', '\r\n']) {
+			const embedded = json_embed(data, (d) =>
+				JSON.stringify(d, null, '\t').replaceAll('\n', newline)
+			);
+			// eslint-disable-next-line no-eval -- Testing that embedded JSON parses correctly
+			assert.deepStrictEqual(eval(embedded), data);
 		}
 	});
 

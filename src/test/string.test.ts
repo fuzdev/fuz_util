@@ -366,6 +366,29 @@ describe('strip_ansi', () => {
 		);
 		assert.strictEqual(strip_ansi('/[39msrc[39m/'), '/src/');
 	});
+
+	test('strips control sequences with any parameters and final byte', () => {
+		assert.strictEqual(strip_ansi('\x1B[?25lhidden\x1B[?25h'), 'hidden');
+		assert.strictEqual(strip_ansi('\x1B[38:2::255:0:0mred\x1B[0m'), 'red');
+		assert.strictEqual(strip_ansi('\x1B[200~pasted\x1B[201~'), 'pasted');
+		assert.strictEqual(strip_ansi('\x1B[2 qcursor'), 'cursor');
+	});
+
+	test('strips OSC sequences, keeping the text of a link', () => {
+		for (const end of ['\x07', '\x1B\\']) {
+			assert.strictEqual(
+				strip_ansi(`a \x1B]8;;https://fuz.dev/${end}link\x1B]8;;${end} b`),
+				'a link b'
+			);
+			assert.strictEqual(strip_ansi(`\x1B]0;title${end}text`), 'text');
+		}
+	});
+
+	test('leaves an OSC sequence with a control character before its end', () => {
+		for (const str of ['\x1B]0;title\ntext\x07', '\x1B]0;title\ttext\x07', '\x1B]0;title']) {
+			assert.strictEqual(strip_ansi(str), str);
+		}
+	});
 });
 
 describe('string_display_width', () => {
@@ -398,6 +421,34 @@ describe('string_display_width', () => {
 	test('CJK characters take 2 columns', () => {
 		assert.strictEqual(string_display_width('中'), 2);
 		assert.strictEqual(string_display_width('日本'), 4);
+	});
+
+	test('kana, hangul, and fullwidth forms take 2 columns', () => {
+		assert.strictEqual(string_display_width('ひらがな'), 8);
+		assert.strictEqual(string_display_width('カタカナ'), 8);
+		assert.strictEqual(string_display_width('한글'), 4);
+		assert.strictEqual(string_display_width('Ａ！'), 4);
+		assert.strictEqual(string_display_width('、。「」'), 8);
+		assert.strictEqual(string_display_width('ｶﾅ'), 2); // halfwidth
+	});
+
+	test('trigram, digram, and hexagram symbols take 2 columns', () => {
+		for (const symbol of ['☰', '☷', '⚊', '⚏', '䷀', '䷿']) {
+			assert.strictEqual(string_display_width(symbol), 2, symbol);
+		}
+		assert.strictEqual(string_display_width('☯'), 1); // just before the trigrams
+	});
+
+	test('emoji by default take 2 columns, and other symbols such as ✓ take 1', () => {
+		assert.strictEqual(string_display_width('⭐'), 2);
+		assert.strictEqual(string_display_width('✅'), 2);
+		assert.strictEqual(string_display_width('✓'), 1);
+		assert.strictEqual(string_display_width('☀'), 1);
+		assert.strictEqual(string_display_width('☀\uFE0F'), 2); // emoji by its variation selector
+	});
+
+	test('a link takes the width of its text', () => {
+		assert.strictEqual(string_display_width('\x1B]8;;https://fuz.dev/\x07link\x1B]8;;\x07'), 4);
 	});
 
 	test('tab characters take 4 columns', () => {

@@ -346,6 +346,29 @@ describe('diff_hunks_parse', () => {
 			assert_invalid(plain + plain, "line 8: a second file's header");
 		});
 
+		test('a second file after headers with no hunks', () => {
+			const patch = diff_git_patch('rename_mode_u3');
+			const headers = patch.slice(0, patch.indexOf('\nindex ') + 1);
+			const line = headers.split('\n').length;
+			assert_invalid(headers + headers, `line ${line}: a second file's header`);
+			assert_invalid(headers + get_case('crlf').u3, `line ${line}: a second file's header`);
+			// `format_diff` prints the path lines without hunks too
+			assert_invalid(
+				'--- a\n+++ a\n--- b\n+++ b\n@@ -1 +1 @@\n-x\n+y\n',
+				"line 3: a second file's"
+			);
+			// a file starts with its `diff` line, so one after another header is a second file's
+			for (const rest of [
+				'old mode 100644\nnew mode 100755\n',
+				'index 1..2\n@@ -1 +1 @@\n-x\n+y\n'
+			]) {
+				assert_invalid(
+					`--- a\n+++ b\ndiff --git a/x b/x\n${rest}`,
+					"line 3: a second file's header"
+				);
+			}
+		});
+
 		test('malformed hunk headers', () => {
 			for (const header of [
 				'@@ -a +1 @@',
