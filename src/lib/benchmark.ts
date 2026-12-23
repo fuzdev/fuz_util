@@ -56,31 +56,28 @@ const DEFAULT_COOLDOWN_MS = 100;
 const DEFAULT_MIN_ITERATIONS = 30;
 const DEFAULT_MAX_ITERATIONS = 100_000;
 
+/** Range checks here and in `validate_task` are written `!(x > 0)` so that NaN fails them. */
 const validate_config = (config: BenchmarkConfig): void => {
-	if (config.duration_ms !== undefined && config.duration_ms <= 0) {
+	if (config.duration_ms !== undefined && !(config.duration_ms > 0)) {
 		throw new Error(`duration_ms must be positive, got ${config.duration_ms}`);
 	}
-	if (config.warmup_iterations !== undefined && config.warmup_iterations < 0) {
+	if (config.warmup_iterations !== undefined && !(config.warmup_iterations >= 0)) {
 		throw new Error(`warmup_iterations must be non-negative, got ${config.warmup_iterations}`);
 	}
-	if (config.cooldown_ms !== undefined && config.cooldown_ms < 0) {
+	if (config.cooldown_ms !== undefined && !(config.cooldown_ms >= 0)) {
 		throw new Error(`cooldown_ms must be non-negative, got ${config.cooldown_ms}`);
 	}
-	if (config.min_iterations !== undefined && config.min_iterations < 1) {
+	if (config.min_iterations !== undefined && !(config.min_iterations >= 1)) {
 		throw new Error(`min_iterations must be at least 1, got ${config.min_iterations}`);
 	}
-	if (config.max_iterations !== undefined && config.max_iterations < 1) {
+	if (config.max_iterations !== undefined && !(config.max_iterations >= 1)) {
 		throw new Error(`max_iterations must be at least 1, got ${config.max_iterations}`);
 	}
-	if (
-		config.min_iterations !== undefined &&
-		config.max_iterations !== undefined &&
-		config.min_iterations > config.max_iterations
-	) {
+	// The default minimum isn't checked, so a suite can set only `max_iterations: 10`.
+	const max_iterations = config.max_iterations ?? DEFAULT_MAX_ITERATIONS;
+	if (config.min_iterations !== undefined && config.min_iterations > max_iterations) {
 		throw new Error(
-			`min_iterations (${config.min_iterations}) cannot exceed max_iterations (${
-				config.max_iterations
-			})`
+			`min_iterations (${config.min_iterations}) cannot exceed max_iterations (${max_iterations})`
 		);
 	}
 };
@@ -94,20 +91,20 @@ const validate_task = (
 	task: BenchmarkTask,
 	suite: { min_iterations: number; max_iterations: number }
 ): void => {
-	if (task.duration_ms !== undefined && task.duration_ms <= 0) {
+	if (task.duration_ms !== undefined && !(task.duration_ms > 0)) {
 		throw new Error(`task "${task.name}" duration_ms must be positive, got ${task.duration_ms}`);
 	}
-	if (task.warmup_iterations !== undefined && task.warmup_iterations < 0) {
+	if (task.warmup_iterations !== undefined && !(task.warmup_iterations >= 0)) {
 		throw new Error(
 			`task "${task.name}" warmup_iterations must be non-negative, got ${task.warmup_iterations}`
 		);
 	}
-	if (task.min_iterations !== undefined && task.min_iterations < 1) {
+	if (task.min_iterations !== undefined && !(task.min_iterations >= 1)) {
 		throw new Error(
 			`task "${task.name}" min_iterations must be at least 1, got ${task.min_iterations}`
 		);
 	}
-	if (task.max_iterations !== undefined && task.max_iterations < 1) {
+	if (task.max_iterations !== undefined && !(task.max_iterations >= 1)) {
 		throw new Error(
 			`task "${task.name}" max_iterations must be at least 1, got ${task.max_iterations}`
 		);
@@ -180,8 +177,8 @@ export class Benchmark {
 	#results: Array<BenchmarkResult> = [];
 
 	/**
-	 * @throws Error if a value in `config` is out of range, or `min_iterations` is above
-	 * `max_iterations`
+	 * @throws Error if a value in `config` is out of range, or it sets `min_iterations` above
+	 * `max_iterations`, 100,000 by default
 	 */
 	constructor(config: BenchmarkConfig = {}) {
 		validate_config(config);

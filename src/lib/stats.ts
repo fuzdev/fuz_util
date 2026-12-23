@@ -76,20 +76,16 @@ export const stats_variance = (values: ReadonlyArray<number>, mean?: number): nu
 
 /**
  * A percentile, interpolated linearly between the two nearest values (the "R-7" method,
- * the default in R and NumPy). It's NaN for an empty array.
+ * the default in R and NumPy). NaN values are ignored, and it's NaN when there are no others.
  *
- * NaN values aren't ignored as they are by `stats_median`: one in the array can give a
- * wrong result that looks valid, so filter them out first.
- *
- * @param p - a fraction from 0 to 1, so 0.95 for the 95th percentile. Values outside that
- *   range aren't rejected, and usually give NaN or undefined.
+ * @param p - a fraction from 0 to 1, so 0.95 for the 95th percentile. Outside that range the
+ *   result is NaN.
  */
 export const stats_percentile = (values: ReadonlyArray<number>, p: number): number => {
-	if (values.length === 0) return NaN;
-	if (values.length === 1) return values[0]!;
-
-	const sorted = [...values].sort((a, b) => a - b);
+	if (!(p >= 0 && p <= 1)) return NaN;
+	const sorted = values.filter((v) => !Number.isNaN(v)).sort((a, b) => a - b);
 	const n = sorted.length;
+	if (n === 0) return NaN;
 
 	// R-7 method: index = (n - 1) * p
 	const index = (n - 1) * p;
@@ -111,10 +107,7 @@ export const stats_cv = (mean: number, std_dev: number): number => {
 	return std_dev / mean;
 };
 
-/**
- * The smallest and largest values, ignoring NaN. Both are NaN when no value is left, and also
- * when every value left is `Infinity`.
- */
+/** The smallest and largest values, ignoring NaN. Both are NaN when no value is left. */
 export const stats_min_max = (values: ReadonlyArray<number>): { min: number; max: number } => {
 	if (values.length === 0) return { min: NaN, max: NaN };
 	let min = Infinity;
@@ -125,7 +118,8 @@ export const stats_min_max = (values: ReadonlyArray<number>): { min: number; max
 		if (val < min) min = val;
 		if (val > max) max = val;
 	}
-	if (min === Infinity) return { min: NaN, max: NaN };
+	// no value was seen
+	if (min > max) return { min: NaN, max: NaN };
 	return { min, max };
 };
 
@@ -134,6 +128,7 @@ export const stats_min_max = (values: ReadonlyArray<number>): { min: number; max
  * so 1 when all agree. NaN values are ignored, as `stats_min_max` does.
  *
  * @returns the ratio of max to min, or NaN when there is no value or the smallest is not positive
+ *   and finite
  */
 export const stats_spread = (values: ReadonlyArray<number>): number => {
 	const { min, max } = stats_min_max(values);

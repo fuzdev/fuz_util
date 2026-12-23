@@ -859,6 +859,17 @@ describe('Benchmark', () => {
 			);
 		});
 
+		test.each(['duration_ms', 'warmup_iterations', 'min_iterations', 'max_iterations'])(
+			'throws on NaN task %s',
+			(field) => {
+				const bench = new Benchmark();
+				assert.throws(
+					() => bench.add({ name: 'bad', fn: () => {}, [field]: NaN }),
+					new RegExp(`^task "bad" ${field} must be .*, got NaN$`)
+				);
+			}
+		);
+
 		test('throws when task min exceeds task max', () => {
 			const bench = new Benchmark();
 			assert.throws(
@@ -936,6 +947,34 @@ describe('Benchmark', () => {
 			assert.throws(
 				() => new Benchmark({ min_iterations: 100, max_iterations: 10 }),
 				'min_iterations (100) cannot exceed max_iterations (10)'
+			);
+		});
+
+		test('throws on min above the default max iterations', () => {
+			assert.throws(
+				() => new Benchmark({ min_iterations: 200_000 }),
+				'min_iterations (200000) cannot exceed max_iterations (100000)'
+			);
+			assert.doesNotThrow(() => new Benchmark({ min_iterations: 100_000 }));
+			assert.doesNotThrow(
+				() => new Benchmark({ min_iterations: 200_000, max_iterations: 200_000 })
+			);
+		});
+
+		test('allows max below the default min iterations', () => {
+			assert.doesNotThrow(() => new Benchmark({ max_iterations: 10 }));
+		});
+
+		test.each([
+			'duration_ms',
+			'warmup_iterations',
+			'cooldown_ms',
+			'min_iterations',
+			'max_iterations'
+		])('throws on NaN %s', (field) => {
+			assert.throws(
+				() => new Benchmark({ [field]: NaN }),
+				new RegExp(`^${field} must be .*, got NaN$`)
 			);
 		});
 	});

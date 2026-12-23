@@ -256,6 +256,22 @@ describe('benchmark_baseline_parse', () => {
 		assert_parse_error(stored!, 'invalid');
 	});
 
+	test('reports a timestamp that does not parse as invalid', () => {
+		save([create_synthetic_result('t', 1000)]);
+		rewrite((data) => {
+			data.timestamp = 'yesterday';
+		});
+		assert_parse_error(stored!, 'invalid');
+	});
+
+	test('accepts a timestamp with an offset', () => {
+		save([create_synthetic_result('t', 1000)]);
+		rewrite((data) => {
+			data.timestamp = '2024-01-15T10:30:00+02:00';
+		});
+		assert.strictEqual(load()?.timestamp, '2024-01-15T10:30:00+02:00');
+	});
+
 	test('reports a version mismatch', () => {
 		save([]);
 		rewrite((data) => {

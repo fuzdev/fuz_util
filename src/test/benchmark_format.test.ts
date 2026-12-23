@@ -156,6 +156,20 @@ describe('benchmark_format_markdown', () => {
 			'Baseline task "nonexistent" not found'
 		);
 	});
+
+	test('escapes pipes in task names', () => {
+		const results = [create_result('a | b', 1_000_000), create_result('c\\|d', 500_000)];
+
+		const lines = benchmark_format_markdown(results, 'a | b').split('\n');
+
+		assert.match(lines[0]!, /\| vs a \\\| b \|$/);
+		assert.match(lines[2]!, /^\| a \\\| b +\|/);
+		// the backslash before the pipe is escaped too, or it would undo the pipe's escape
+		assert.match(lines[3]!, /^\| c\\\\\\\|d +\|/);
+		// every row has the same number of cells, read with each backslash escaping what follows
+		const cells = lines.map((line) => line.replace(/\\./g, '').split('|').length);
+		assert.deepEqual(new Set(cells), new Set([12]));
+	});
 });
 
 describe('benchmark_format_table_grouped', () => {

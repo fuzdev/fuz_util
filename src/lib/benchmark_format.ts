@@ -127,8 +127,14 @@ export const benchmark_format_table = (
 };
 
 /**
+ * Escapes each `|`, which would end the cell. Backslashes right before one are doubled, or
+ * the last of them would undo the escape.
+ */
+const escape_markdown_cell = (text: string): string => text.replace(/(\\*)\|/g, '$1$1\\|');
+
+/**
  * Formats results as a Markdown table, with the same columns and `baseline` as
- * `benchmark_format_table`. A `|` in a task's name isn't escaped, so it breaks the row.
+ * `benchmark_format_table`. A `|` in a task's name is escaped.
  *
  * @throws Error if there are results but none is named `baseline`
  */
@@ -156,7 +162,7 @@ export const benchmark_format_markdown = (
 			);
 		}
 		baseline_ops = baseline_result.stats.ops_per_second;
-		vs_column_header = `vs ${baseline}`;
+		vs_column_header = `vs ${escape_markdown_cell(baseline)}`;
 	} else {
 		baseline_ops = Math.max(...results.map((r) => r.stats.ops_per_second));
 		vs_column_header = 'vs Best';
@@ -193,7 +199,18 @@ export const benchmark_format_markdown = (
 		const ratio = baseline_ops / r.stats.ops_per_second;
 		const vs_baseline = ratio === 1.0 ? 'baseline' : `${ratio.toFixed(2)}x`;
 
-		rows.push([r.name, ops_sec, p50, p75, p90, p95, p99, min, max, vs_baseline]);
+		rows.push([
+			escape_markdown_cell(r.name),
+			ops_sec,
+			p50,
+			p75,
+			p90,
+			p95,
+			p99,
+			min,
+			max,
+			vs_baseline
+		]);
 	});
 
 	// Calculate column widths

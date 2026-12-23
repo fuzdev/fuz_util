@@ -61,7 +61,10 @@ export type BenchmarkBaselineEntry = s.Infer<typeof BenchmarkBaselineEntry>;
  */
 export const BenchmarkBaseline = s.strip_object({
 	version: s.number,
-	timestamp: s.string,
+	timestamp: s.pipe(
+		s.string,
+		s.check((v: string) => !Number.isNaN(Date.parse(v)), 'a date and time')
+	),
 	git_commit: s.nullable(s.string),
 	git_branch: s.nullable(s.string),
 	runtime_version: s.string,

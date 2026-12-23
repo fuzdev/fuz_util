@@ -124,6 +124,13 @@ describe('stats_percentile', () => {
 		assert.strictEqual(stats_percentile([10, 5, 1], 0), 1);
 		assert.strictEqual(stats_percentile([10, 5, 1], 1.0), 10);
 	});
+
+	test('stats_percentile: NaN for p outside 0 to 1', () => {
+		for (const p of [95, 1.5, -0.5, -1, NaN]) {
+			assert.isNaN(stats_percentile([1, 2, 3], p));
+			assert.isNaN(stats_percentile([42], p));
+		}
+	});
 });
 
 describe('stats_cv', () => {
@@ -139,6 +146,13 @@ describe('stats_min_max', () => {
 		assert.deepEqual(stats_min_max([5, 1, 9, 3, 7]), { min: 1, max: 9 });
 		assert.deepEqual(stats_min_max([42]), { min: 42, max: 42 });
 		assert.deepEqual(stats_min_max([]), { min: NaN, max: NaN });
+	});
+
+	test('stats_min_max: infinite values', () => {
+		assert.deepEqual(stats_min_max([Infinity]), { min: Infinity, max: Infinity });
+		assert.deepEqual(stats_min_max([NaN, Infinity]), { min: Infinity, max: Infinity });
+		assert.deepEqual(stats_min_max([-Infinity]), { min: -Infinity, max: -Infinity });
+		assert.deepEqual(stats_min_max([1, Infinity]), { min: 1, max: Infinity });
 	});
 });
 
@@ -670,5 +684,12 @@ describe('NaN handling', () => {
 		assert.strictEqual(stats_median([1, 2, NaN, 3, 4]), 2.5);
 		// All NaN
 		assert.isNaN(stats_median([NaN, NaN]));
+	});
+
+	test('stats_percentile filters NaN before computing', () => {
+		assert.strictEqual(stats_percentile([5, NaN, 1, 4, 2], 0.5), 3);
+		assert.strictEqual(stats_percentile([5, NaN, 1, 4, 2], 1), 5);
+		assert.strictEqual(stats_percentile([NaN, 7], 0.5), 7);
+		assert.isNaN(stats_percentile([NaN, NaN], 0.5));
 	});
 });
