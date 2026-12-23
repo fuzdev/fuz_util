@@ -3,8 +3,8 @@
  * fast non-cryptographic hash. For hashing content with no format to match, use BLAKE3,
  * `hash_blake3` in `hash_blake3.ts`.
  *
- * In a browser the SHA functions need a secure context, such as HTTPS or localhost. On a plain
- * HTTP page `crypto.subtle` is undefined and they reject.
+ * In a browser the SHA functions need a secure context, such as HTTPS or localhost, and reject
+ * without one. They hash a string as its UTF-8 bytes.
  *
  * @module
  */
@@ -20,8 +20,7 @@ const hash_webcrypto = async (algorithm: string, data: BufferSource | string): P
 };
 
 /**
- * The SHA-1 digest of `data`, as 40 lowercase hex characters. A string is hashed as its
- * UTF-8 bytes.
+ * The SHA-1 digest of `data`, as 40 lowercase hex characters.
  *
  * SHA-1 is broken for collision resistance: use it only to match an existing
  * format or tool, never to authenticate content.
@@ -29,24 +28,15 @@ const hash_webcrypto = async (algorithm: string, data: BufferSource | string): P
 export const hash_sha1 = (data: BufferSource | string): Promise<string> =>
 	hash_webcrypto('SHA-1', data);
 
-/**
- * The SHA-256 digest of `data`, as 64 lowercase hex characters. A string is hashed as its
- * UTF-8 bytes.
- */
+/** The SHA-256 digest of `data`, as 64 lowercase hex characters. */
 export const hash_sha256 = (data: BufferSource | string): Promise<string> =>
 	hash_webcrypto('SHA-256', data);
 
-/**
- * The SHA-384 digest of `data`, as 96 lowercase hex characters. A string is hashed as its
- * UTF-8 bytes.
- */
+/** The SHA-384 digest of `data`, as 96 lowercase hex characters. */
 export const hash_sha384 = (data: BufferSource | string): Promise<string> =>
 	hash_webcrypto('SHA-384', data);
 
-/**
- * The SHA-512 digest of `data`, as 128 lowercase hex characters. A string is hashed as its
- * UTF-8 bytes.
- */
+/** The SHA-512 digest of `data`, as 128 lowercase hex characters. */
 export const hash_sha512 = (data: BufferSource | string): Promise<string> =>
 	hash_webcrypto('SHA-512', data);
 

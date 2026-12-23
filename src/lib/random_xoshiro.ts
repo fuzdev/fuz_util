@@ -1,10 +1,6 @@
 /**
  * Xoshiro128**, a seedable pseudo-random number generator by David Blackman and Sebastiano Vigna.
- * It's the one to use for reproducible randomness, as in tests, simulations, and procedural
- * generation, unless the seed is a string (`random_alea.ts`).
- *
- * `npm run benchmark:random` compares its speed with `Math.random` and others, and
- * `npm run benchmark:random_quality` its distribution.
+ * For a string or several seeds use `random_alea.ts`.
  *
  * @see https://prng.di.unimi.it/
  * @see https://vigna.di.unimi.it/ftp/papers/ScrambledLinear.pdf

@@ -81,9 +81,7 @@ export const reorder = <T extends Record<K, any>, K extends string | number>(
 	return result;
 };
 
-/**
- * Frozen empty object with no properties, good for options default values.
- */
+/** A frozen empty object, for the default value of an options parameter. */
 export const EMPTY_OBJECT: Record<string | number | symbol, undefined> & object = Object.freeze({});
 
 /**

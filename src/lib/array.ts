@@ -18,8 +18,8 @@ export const remove_unordered = (array: Array<any>, index: number): void => {
 };
 
 /**
- * Returns a function that returns the next item in the `array`
- * in a linear sequence, looping back to index 0 when it reaches the end.
+ * Creates a function that returns the next item of `array` on each call, starting over after the
+ * last. It returns `undefined` when the array is empty, which the type doesn't show.
  */
 export const to_next = <T extends ReadonlyArray<any>>(array: T): (() => ArrayElement<T>) => {
 	let i = -1;

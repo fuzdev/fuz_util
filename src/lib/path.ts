@@ -51,8 +51,7 @@ const text_encoder = new TextEncoder();
  * The `file:` URL of an absolute path, as `pathToFileURL(path).href` from `node:url` writes it
  * on POSIX. The path is normalized first, and keeps a trailing slash.
  *
- * To read the path back, use `to_file_path(new URL(url))`. `to_file_path` returns a string as
- * given, so it needs the `URL`.
+ * To read the path back, use `to_file_path(new URL(url))`.
  *
  * @throws TypeError if `path` isn't absolute, where `pathToFileURL` would resolve it against
  * the working directory
@@ -345,13 +344,13 @@ export const slugify = (str: string, map_special_characters = true): string => {
 		.replace(/[^\s\w-]/g, '')
 		.split(/[\s-]+/g) // collapse whitespace
 		.filter(Boolean)
-		.join('-'); // remove all `''`
+		.join('-');
 };
 
 /**
  * The characters `slugify` converts, each to the one at the same index of `special_char_to`, so
- * the two strings must stay the same length. Keep them lowercase, since `slugify` lowercases its
- * input first.
+ * the two strings must stay the same length. Keep them lowercase: `slugify` lowercases its input
+ * first, so the `Æ` never matches.
  *
  * @see https://stackoverflow.com/questions/1053902/how-to-convert-a-title-to-a-url-slug-in-jquery/5782563#5782563
  */

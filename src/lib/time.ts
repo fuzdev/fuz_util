@@ -17,7 +17,7 @@ export interface Timer {
 export const timer_node: Timer = {
 	now: (): number => {
 		const ns = process.hrtime.bigint();
-		return Number(ns); // Native nanoseconds
+		return Number(ns);
 	}
 };
 
@@ -30,7 +30,7 @@ export const timer_node: Timer = {
  */
 export const timer_browser: Timer = {
 	now: (): number => {
-		return performance.now() * 1_000_000; // Convert ms to ns
+		return performance.now() * 1_000_000;
 	}
 };
 
@@ -97,7 +97,6 @@ export const TIME_UNIT_DISPLAY: Record<TimeUnit, string> = { ns: 'ns', us: 'μs'
 export const time_unit_detect_best = (values_ns: Array<number>): TimeUnit => {
 	if (values_ns.length === 0) return 'ms';
 
-	// Filter out invalid values
 	const valid = values_ns.filter((v) => isFinite(v) && v > 0);
 	if (valid.length === 0) return 'ms';
 
@@ -105,15 +104,14 @@ export const time_unit_detect_best = (values_ns: Array<number>): TimeUnit => {
 	const sorted = [...valid].sort((a, b) => a - b);
 	const median = sorted[Math.floor(sorted.length / 2)]!;
 
-	// Choose unit based on median magnitude
 	if (median < 1_000) {
-		return 'ns'; // < 1μs
+		return 'ns';
 	} else if (median < 1_000_000) {
-		return 'us'; // < 1ms
+		return 'us';
 	} else if (median < 1_000_000_000) {
-		return 'ms'; // < 1s
+		return 'ms';
 	} else {
-		return 's'; // >= 1s
+		return 's';
 	}
 };
 
@@ -207,14 +205,6 @@ export const time_async = async <T>(
 /**
  * Calls `fn` once and times it until it returns. A promise it returns isn't awaited, which is
  * what `time_async` is for.
- *
- * @example
- * ```ts
- * const {result, timing} = time_sync(() => {
- *   return expensive_computation();
- * });
- * console.log(`Result: ${result}, took ${time_format_adaptive(timing.elapsed_ns)}`);
- * ```
  */
 export const time_sync = <T>(
 	fn: () => T,

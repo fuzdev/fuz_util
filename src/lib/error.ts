@@ -1,7 +1,4 @@
-/**
- * Error for asserting unreachable code paths in TypeScript.
- * Useful for exhaustive matching.
- */
+/** The error that `unreachable` throws. */
 export class UnreachableError extends Error {
 	constructor(
 		value: never,
@@ -28,9 +25,8 @@ export const unreachable: (value: never, message?: string) => asserts value is n
 };
 
 /**
- * Extract a human-readable message from an unknown thrown value. Returns
- * `value.message` when `value` is an `Error`, otherwise `fallback`
- * (defaulting to `String(value)`).
+ * The `message` of `value` when it's an `Error`, and otherwise `fallback`, which defaults to
+ * `String(value)`.
  */
 export const to_error_message = (value: unknown, fallback?: string): string =>
 	value instanceof Error ? value.message : (fallback ?? String(value));

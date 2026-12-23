@@ -3,9 +3,6 @@
  * several seeds (`create_random_alea('my', 3, 'seeds')`). For one numeric seed prefer
  * `create_random_xoshiro`, which is faster.
  *
- * `npm run benchmark:random` compares its speed with `Math.random` and others, and
- * `npm run benchmark:random_quality` its distribution.
- *
  * @see https://github.com/nquinlan/better-random-numbers-for-javascript-mirror
  *
  * @module

@@ -1,16 +1,15 @@
 /**
  * The `FactHash` type, its pattern, and its guard, without the hashing.
  *
- * This module imports no WASM. `hash_blake3.ts` and `fact_hash.ts` import
- * `@fuzdev/blake3-wasm` and initialize it at module scope, which in a browser fetches the binary
- * at page load. So client code that only validates a hash imports from here.
+ * Client code that only validates a fact hash imports from here, because importing `hash_blake3.ts`
+ * or `fact_hash.ts` fetches a WASM binary in a browser.
  *
  * @module
  */
 
 import type { Branded } from '@fuzdev/fuz_schema/schema.ts';
 
-/** Algorithm prefix on every fact hash. The colon is the separator. */
+/** Algorithm prefix on every fact hash. */
 export const FACT_HASH_PREFIX = 'blake3:';
 
 /**

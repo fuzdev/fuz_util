@@ -1,9 +1,3 @@
-/**
- * Library metadata: the curated package identity paired with analyzed source.
- *
- * @module
- */
-
 import type { ModuleJsonInput } from 'svelte-docinfo/types.js';
 
 import { pkg_json_from_package_json, pkg_json_keys, type PkgJson } from './pkg_json.ts';
@@ -21,9 +15,8 @@ export interface SourceJson {
 }
 
 /**
- * A library's package metadata and analyzed source. Derived values, such as its npm URL or whether
- * it's published, aren't stored here, so they can't go stale. A consumer computes them, as fuz_ui's
- * `Library` class does.
+ * A library's package metadata and analyzed source. Derived values, such as its npm URL,
+ * aren't stored: the consumer computes them.
  */
 export interface LibraryJson {
 	pkg_json: PkgJson;

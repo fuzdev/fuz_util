@@ -1,19 +1,21 @@
 /**
  * Whether two values have the same type and the same contents, at every depth. Objects must have the
- * same `constructor`, so `{}` equals neither `[]` nor `Object.create(null)`, and then the same
- * enumerable own properties. Symbol keys are ignored, as are extra properties on an array.
+ * same `constructor`, so `{}` equals neither `[]` nor `Object.create(null)`. Symbol keys are
+ * ignored.
  *
  * - Primitives compare by `Object.is`: `NaN` equals `NaN`, and `0` isn't `-0`. The items of typed
  *   arrays compare by `===`, where it's the reverse.
- * - Promises are equal only to themselves.
+ * - Functions and promises are equal only to themselves.
+ * - Arrays, `Date`s, `RegExp`s, `ArrayBuffer`s and their views, and boxed numbers and booleans
+ *   compare by their contents. Extra properties on them are ignored, as on a `Map` or a `Set`.
  * - A `Map`'s keys and a `Set`'s items are matched by identity when they are objects, and a `Map`'s
  *   values are compared deeply. The order of entries doesn't matter.
  * - An `Error` compares by `message`, `name` and enumerable own properties. A `cause` given to its
  *   constructor isn't enumerable, so it isn't compared.
  *
  * Any other object is compared by its enumerable own properties alone, even when its contents are
- * elsewhere. So two different `URL`s are equal, and so are two different instances of a subclass of
- * `Map`.
+ * elsewhere. So any two `URL`s are equal, and so are two instances of a subclass of `Map`, `Date` or
+ * `Promise`, unless they have own properties that differ.
  *
  * Comparing two objects that contain themselves can overflow the stack.
  */
@@ -41,10 +43,6 @@ export const deep_equal = (a: unknown, b: unknown): boolean => {
 
 	if (a === null || b === null) return false;
 
-	// Constructor equality check prevents type confusion
-	// This means: {} ≠ [], {} ≠ new Map(), new ClassA() ≠ new ClassB()
-	// Security: prevents structural type confusion in equality checks
-	// Cache constructor for reuse in subsequent checks (avoids repeated property access)
 	const a_ctor = (a as any).constructor;
 	if (a_ctor !== (b as any).constructor) return false;
 

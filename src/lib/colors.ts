@@ -9,7 +9,7 @@ import { round } from './maths.ts';
 export type Hsl = [Hue, Saturation, Lightness];
 /**
  * A hue angle in degrees, the unit CSS uses for both `hsl()` and `oklch()`.
- * Conversions return hues in [0, 360) and accept any angle.
+ * Conversions accept any angle and return one in [0, 360], where 360 comes only from rounding.
  */
 export type Hue = Flavored<number, 'Hue'>;
 /** An HSL saturation, from 0 to 1. */
@@ -148,8 +148,9 @@ export const hex_string_to_hsl = (hex: string): Hsl => {
 const HSL_STRING_MATCHER = /^(hsl\()?\s*(\d+),?\s*(\d+)%,?\s*(\d+)%/;
 
 /**
- * Parses `hsl(120 50% 50%)`, also with commas or without the `hsl(`, but not `hsla(`. The numbers must be whole and
- * unsigned, and the hue has no unit. Whatever follows the lightness is ignored, an alpha included.
+ * Parses `hsl(120 50% 50%)`, also with commas or without the `hsl(`, but not `hsla(`. The numbers
+ * must be whole and unsigned, and the hue has no unit. Whatever follows the lightness is ignored, an
+ * alpha included. The hue isn't normalized to [0, 360).
  *
  * @throws Error if the text doesn't match
  */

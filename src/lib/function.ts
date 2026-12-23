@@ -8,10 +8,6 @@ export const resolved = Promise.resolve();
 
 export const identity = <T>(t: T): T => t;
 
-/**
- * Represents a value wrapped in a function.
- * Useful for lazy values and bridging reactive boundaries in Svelte.
- */
 export type Thunk<T> = () => T;
 
 /**

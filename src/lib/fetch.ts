@@ -23,8 +23,8 @@ export interface FetchValueOptions<TValue, TParams = undefined> {
 	params?: TParams;
 	/**
 	 * Maps the response's body to the returned `value`. The body is decoded as JSON, or as text
-	 * when the response has a content type that isn't JSON. It's `undefined` for a `HEAD`, a 204 and
-	 * a 205, which have none. A cached value is stored parsed, so `parse` isn't called for it.
+	 * when the response has a content type without `json` in it. It's `undefined` for a `HEAD`, a 204
+	 * and a 205, which have none. A cached value is stored parsed, so `parse` isn't called for it.
 	 */
 	parse?: (v: any) => TValue;
 	/** Sent as a `Bearer` token in the `authorization` header. */
@@ -79,8 +79,9 @@ export interface FetchValueOptions<TValue, TParams = undefined> {
  * The returned `headers` are the response's, or for a cached value only its `etag` or
  * `last-modified`.
  *
- * @throws Error on a 429, to halt a caller that would go on making requests. A rate limit
- * signalled by another status, such as 403, is a failed result.
+ * @throws Error on a 429, to halt a caller that would go on making requests, and on a 304 to a
+ * request that sent no validator from the cache, as when `request.headers` has its own
+ * `if-none-match`. A rate limit signalled by another status, such as 403, is a failed result.
  * @mutates options.cache - stores the parsed value of a successful response, or removes the entry
  * it outdates
  */
@@ -360,9 +361,8 @@ export const FetchValueCacheKey = s.string;
 export type FetchValueCacheKey = Flavored<s.Infer<typeof FetchValueCacheKey>, 'FetchValueCacheKey'>;
 
 /**
- * A cached `fetch_value` response. `params` is absent when the request had none,
- * and `value` when `parse` returned `undefined`, because `serialize_cache` drops them.
- * The schema drops unknown keys.
+ * A cached `fetch_value` response. `params` and `value` are optional because `serialize_cache` drops
+ * one that's `undefined`. The schema drops unknown keys.
  */
 export interface FetchValueCacheItem {
 	key: string;
@@ -422,8 +422,8 @@ export const serialize_cache = (cache: FetchValueCache): string =>
  * Converts a serialized cache string to a `FetchValueCache`,
  * validating each key and item.
  *
- * @throws SchemaError when a key or an item doesn't match. The path of each issue starts with the
- * entry's cache key, or with the entry's index when the key itself is invalid.
+ * @throws SyntaxError when `serialized` isn't JSON
+ * @throws SchemaError when a key or an item doesn't match
  */
 export const deserialize_cache = (serialized: string): FetchValueCache => {
 	const cache: FetchValueCache = new Map();

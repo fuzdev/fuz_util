@@ -29,9 +29,10 @@ export const inside_editable = (el: Element): boolean => {
 
 /**
  * Whether an element is one that people interact with, judged by its tag and attributes: a button,
- * link, form control, `audio` or `video`, or any element with a `tabindex` other than -1,
- * `contenteditable` turned on, `draggable="true"`, or a role of `button`, `link`, `menuitem`, `option`,
- * `switch` or `tab`. Other roles, such as `checkbox`, don't count, and a disabled button does.
+ * link, form control other than a hidden `input`, `audio` or `video`, or any element with a
+ * `tabindex` other than -1, `contenteditable` turned on, `draggable="true"`, or a role of `button`,
+ * `link`, `menuitem`, `option`, `switch` or `tab`. Other roles, such as `checkbox`, don't count, and
+ * a disabled button does.
  */
 export const is_interactive = (el: any): boolean => {
 	if (!el) return false;
@@ -95,7 +96,7 @@ export const swallow = <
 export const is_key_composing = (event: {
 	readonly isComposing: boolean;
 	readonly key: string;
-	/** Deprecated in the DOM's types, and still the only sign in Safari. */
+	/** Deprecated in the DOM's types. */
 	readonly keyCode?: number;
 }): boolean => event.isComposing || event.key === 'Process' || event.keyCode === 229;
 

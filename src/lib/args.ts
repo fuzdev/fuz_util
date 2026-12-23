@@ -14,9 +14,8 @@ import {
 declare module '@fuzdev/fuz_schema/meta.ts' {
 	interface SchemaMeta {
 		/**
-		 * Other names a CLI arg can be given by, on an entry of an args schema:
+		 * Other names a CLI arg can be given by, on an entry of an `args_parse` schema:
 		 * `meta(s.with_default(s.boolean, false), {aliases: ['v']})`.
-		 * Read by `args_parse`, `args_serialize`, `args_validate_schema`, and `args_extract_aliases`.
 		 */
 		aliases?: Array<string>;
 	}
@@ -206,7 +205,6 @@ export const args_parse = <TOutput extends Record<string, ArgValue> = Args>(
 ): SchemaResult<TOutput> => {
 	const cache = get_schema_cache(schema);
 
-	// Return conflict issues if schema has them
 	if (cache.conflict_issues) {
 		return { ok: false, issues: cache.conflict_issues };
 	}
@@ -374,13 +372,8 @@ export const args_extract_aliases = (schema: AnySchema): ArgsAliasesResult => {
 
 /** `value` as a number when `Number` reads it as a finite one. A blank string stays a string. */
 const coerce_value = (value: string): string | number => {
-	// Handle empty string
 	if (value === '') return value;
-	// Try to parse as number
 	const num = Number(value);
-	// Return number if valid and finite, otherwise keep as string
-	// "123" -> 123, "12.5" -> 12.5, "1e5" -> 100000
-	// But "123abc" -> "123abc", "NaN" -> "NaN", "Infinity" -> "Infinity"
 	if (!Number.isNaN(num) && Number.isFinite(num) && value.trim() !== '') {
 		return num;
 	}
@@ -433,14 +426,12 @@ const set_arg = (args: Args, key: string, value: string | number | boolean): voi
  * entry refuses it. Positionals stay strings.
  *
  * The flags are in the order each was last given, except that integer-like ones come first, as
- * in any JS object. The object has no prototype, so any flag name is safe as a key, `__proto__`
- * included.
+ * in any JS object. The object has no prototype, so `__proto__` is safe as a key. A flag named `_`
+ * isn't: it changes or replaces the positionals.
  *
  * @param argv - without the runtime and the script, as `process.argv.slice(2)`
  */
 export const argv_parse = (argv: Array<string>): ParsedArgs => {
-	// Use Object.create(null) to allow __proto__ as a normal key
-	// This prevents prototype pollution and makes all key names work
 	const args = Object.create(null) as ParsedArgs;
 	args._ = [];
 	const positionals = args._;

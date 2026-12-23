@@ -52,9 +52,9 @@ fuz_util is a **foundational utility library**:
 - `hash_schemas.ts` - hash vocabulary with no hashing, so no WASM: `FactHash`
   (fuz_schema `Branded` `blake3:`-prefixed digest), `FACT_HASH_PREFIX`,
   `FACT_HASH_EXACT` (what schemas validating a fact hash build on),
-  `is_fact_hash`. Client code that only validates a hash imports
-  from here — the two modules below pull the WASM binary in and initialize it
-  at module scope
+  `is_fact_hash`. Client code that only validates a fact hash imports
+  from here — `hash_blake3.ts` and `fact_hash.ts` pull the WASM binary in and
+  initialize it at module scope
 - `hash_blake3.ts` - BLAKE3 hashing (`hash_blake3`, sync, 64-char hex;
   `blake3_ready`, via `@fuzdev/blake3-wasm`)
 - `hash.ts` - Web Crypto digests (async, lowercase hex): `hash_sha256` and
@@ -202,8 +202,8 @@ See `docs/benchmark.md` for full documentation.
 ### Other
 
 - `random.ts`, `random_xoshiro.ts`, `random_alea.ts` - random number generation
-- `colors.ts` - RGB/HSL/hex conversions and `parse_hue`; `Hue` is degrees
-  [0, 360), shared with `oklch.ts`
+- `colors.ts` - RGB/HSL/hex conversions and `parse_hue`; `Hue` is an angle
+  in degrees, shared with `oklch.ts`
 - `oklch.ts` - OKLCH/OKLab ↔ sRGB conversions, sRGB gamut checks and safe
   max-chroma search, `oklch()` string helpers; tuple-returning by default,
   with `oklch_to_srgb_into` and gamut helpers that create no arrays, for hot
