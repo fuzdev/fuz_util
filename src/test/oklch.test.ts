@@ -147,6 +147,12 @@ describe('oklch_max_srgb_chroma', () => {
 		assert(fine - coarse < 1e-2);
 	});
 
+	test('ends at a precision of 0, at the last chroma in gamut', () => {
+		const exact = oklch_max_srgb_chroma(0.6, 30, 0);
+		assert(oklch_in_srgb_gamut([0.6, exact, 30]));
+		assert(!oklch_in_srgb_gamut([0.6, exact + 1e-15, 30]));
+	});
+
 	test('returns 0 outside the lightness range', () => {
 		assert(oklch_max_srgb_chroma(0, 100) === 0);
 		assert(oklch_max_srgb_chroma(1, 100) === 0);
@@ -292,5 +298,7 @@ describe('parse_oklch_string', () => {
 		assert.throws(() => parse_oklch_string('hsl(210 55% 62%)'), /invalid OKLCH string/);
 		assert.throws(() => parse_oklch_string('oklch(0.6 0.13)'), /invalid OKLCH string/);
 		assert.throws(() => parse_oklch_string('oklch(0.6 0.13 250%)'), /invalid OKLCH string/);
+		assert.throws(() => parse_oklch_string('0.5 .1 30)'), /invalid OKLCH string/);
+		assert.throws(() => parse_oklch_string('0.5 .1 30 / 0.5 ) '), /invalid OKLCH string/);
 	});
 });

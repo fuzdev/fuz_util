@@ -34,15 +34,16 @@ export const rgb_to_hex = (r: number, g: number, b: number): number => (r << 16)
 /** Unpacks a `0xrrggbb` number, the inverse of `rgb_to_hex`. */
 export const hex_to_rgb = (hex: number): Rgb => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 
+const HEX_STRING_MATCHER = /^#?(?:[\da-f]{6}|[\da-f]{8})$/i;
+
 /**
- * Parses a `#rrggbb` color, with or without the `#`. The alpha of `#rrggbbaa` is dropped. The digits
- * aren't checked, so one that isn't hex gives `NaN` or a wrong component.
+ * Parses a `#rrggbb` color, with or without the `#`. The alpha of `#rrggbbaa` is dropped.
  *
- * @throws Error if there aren't 6 or 8 digits, so for the short `#rgb` too
+ * @throws Error if it isn't 6 or 8 hex digits, so for the short `#rgb` too
  */
 export const hex_string_to_rgb = (hex: string): Rgb => {
+	if (!HEX_STRING_MATCHER.test(hex)) throw new Error('invalid hex string');
 	var h = hex[0] === '#' ? hex.substring(1) : hex;
-	if (h.length !== 6 && h.length !== 8) throw new Error('invalid hex string');
 	return [parseInt(h[0]! + h[1]!, 16), parseInt(h[2]! + h[3]!, 16), parseInt(h[4]! + h[5]!, 16)];
 };
 

@@ -7,6 +7,7 @@
 import { assert, test, describe } from 'vitest';
 
 import { run_dag, type DagNode, type DagResult } from '#lib/dag.ts';
+import { assert_rejects } from '#lib/testing.ts';
 
 /**
  * Helper to create a simple DAG node.
@@ -236,6 +237,15 @@ describe('run_dag', () => {
 					assert.isBelow(end_idx, next_start_idx, 'should not overlap');
 				}
 			}
+		});
+	});
+
+	describe('invalid max_concurrency', () => {
+		test.each([0, 0.5, -1, NaN])('rejects %d', async (max_concurrency) => {
+			await assert_rejects(
+				() => run_with_execute([make_node('a')], { max_concurrency }),
+				/max_concurrency must be at least 1/
+			);
 		});
 	});
 

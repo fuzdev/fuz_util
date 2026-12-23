@@ -31,6 +31,10 @@ describe('omit', () => {
 		assert.deepStrictEqual(omit({ a: 1, b: 2 }, []), { a: 1, b: 2 });
 		assert.deepStrictEqual(omit({ a: 1, b: 2 }, ['b', 'a']), {});
 	});
+
+	test('omits number keys', () => {
+		assert.deepStrictEqual(omit({ 1: 1, 2: 2 }, [1]), { 2: 2 });
+	});
 });
 
 describe('pick_by', () => {
@@ -172,6 +176,12 @@ describe('transform_empty_object_to_undefined', () => {
 	test('returns the object if it has properties', () => {
 		const obj = { a: 1 };
 		assert.strictEqual(transform_empty_object_to_undefined(obj), obj);
+	});
+
+	test('returns other values without enumerable keys as they are', () => {
+		for (const value of [5, true, [], new Date(), new Map([['a', 1]])]) {
+			assert.strictEqual<unknown>(transform_empty_object_to_undefined(value), value);
+		}
 	});
 
 	test('returns falsy values as-is', () => {

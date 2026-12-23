@@ -7,8 +7,12 @@ const encoder = new TextEncoder();
 export const to_bytes = (data: Uint8Array | BufferSource | string): Uint8Array => {
 	if (typeof data === 'string') return encoder.encode(data);
 	if (data instanceof Uint8Array) return data;
-	if (data instanceof ArrayBuffer) return new Uint8Array(data);
-	return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+	// `instanceof` fails across realms, and `new Uint8Array(null)` is empty where this must throw
+	if (Object.prototype.toString.call(data) === '[object ArrayBuffer]') {
+		return new Uint8Array(data as ArrayBuffer);
+	}
+	const view = data as ArrayBufferView;
+	return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
 };
 
 /**

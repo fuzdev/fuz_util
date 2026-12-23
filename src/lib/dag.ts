@@ -30,7 +30,7 @@ export interface DagOptions<T extends DagNode> {
 	 */
 	should_skip?: (node: T) => boolean;
 	/**
-	 * How many nodes may execute at once. With `0`, a node that would run waits forever.
+	 * How many nodes may execute at once, at least 1.
 	 * @default Infinity
 	 */
 	max_concurrency?: number;
@@ -79,6 +79,8 @@ export interface DagResult {
  * A failed node and an invalid graph are reported in the result, not thrown, and an invalid graph
  * runs nothing. The callbacks other than `execute` must not throw: `run_dag` then rejects while
  * other nodes go on running, and more may start.
+ *
+ * @throws Error if `max_concurrency` isn't at least 1
  */
 export const run_dag = async <T extends DagNode>(options: DagOptions<T>): Promise<DagResult> => {
 	const {
@@ -91,6 +93,10 @@ export const run_dag = async <T extends DagNode>(options: DagOptions<T>): Promis
 		stop_on_failure = true,
 		skip_validation = false
 	} = options;
+
+	if (!(max_concurrency >= 1)) {
+		throw new Error('max_concurrency must be at least 1');
+	}
 
 	const start_time = Date.now();
 

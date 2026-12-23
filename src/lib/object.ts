@@ -23,16 +23,16 @@ export const map_record = <T, K extends string | number, U>(
 	return result;
 };
 
-/**
- * Creates a copy of `obj` without `keys`. A number in `keys` has no effect, though it typechecks.
- */
+/** Creates a copy of `obj` without `keys`. */
 export const omit = <T extends Record<K, any>, K extends keyof T>(
 	obj: T,
 	keys: Array<K>
 ): OmitStrict<T, K> => {
 	const result = {} as T;
+	// `for...in` gives number keys as strings
+	const omitted: Array<unknown> = keys.map((k) => (typeof k === 'number' ? String(k) : k));
 	for (const key in obj) {
-		if (!keys.includes(key as any)) {
+		if (!omitted.includes(key)) {
 			result[key] = obj[key];
 		}
 	}
@@ -102,11 +102,11 @@ export const traverse = (obj: any, cb: (key: string, value: any, obj: any) => vo
 };
 
 /**
- * Returns `obj`, or `undefined` if it's truthy and has no enumerable own keys. That includes `[]`,
- * `true`, `5`, a `Date`, and a `Map` with entries.
+ * Returns `obj`, or `undefined` if it's a plain object (`is_plain_object`) with no enumerable own
+ * string keys. Any other value is returned as it is, `[]` included.
  */
 export const transform_empty_object_to_undefined = <T>(obj: T): T | undefined => {
-	if (obj && Object.keys(obj).length === 0) {
+	if (is_plain_object(obj) && Object.keys(obj as object).length === 0) {
 		return;
 	}
 	return obj;

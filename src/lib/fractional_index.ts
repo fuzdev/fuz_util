@@ -89,12 +89,12 @@ const JITTER_LEN = 3;
 const jitter_suffix = (random: () => number): string => {
 	let out = '';
 	for (let i = 0; i < JITTER_LEN; i++) {
-		// Clamp both ends so a misbehaving callback returning ≥ 1.0 (over) or
-		// < 0 (under) can't index past the alphabet and silently emit
+		// Clamp both ends, and take `NaN` as 0, so a misbehaving callback
+		// can't index past the alphabet and silently emit
 		// `'undefined'` into a wire-grammar string. `Math.random` and
 		// `create_random_xoshiro` honor [0, 1), so the clamp is
 		// defense-in-depth for injected callbacks.
-		const idx = Math.max(0, Math.min(Math.floor(random() * ALPHABET_LEN), ALPHABET_LEN - 1));
+		const idx = Math.max(0, Math.min(Math.floor(random() * ALPHABET_LEN) || 0, ALPHABET_LEN - 1));
 		out += FRACTIONAL_INDEX_ALPHABET[idx];
 	}
 	let end = out.length;

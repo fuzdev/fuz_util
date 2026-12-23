@@ -79,6 +79,9 @@ test('hex_string_to_rgb error on invalid hex', () => {
 	assert.throws(() => hex_string_to_rgb('#abc'), /invalid hex string/);
 	assert.throws(() => hex_string_to_rgb('abcde'), /invalid hex string/);
 	assert.throws(() => hex_string_to_rgb(''), /invalid hex string/);
+	assert.throws(() => hex_string_to_rgb('zzgg11'), /invalid hex string/);
+	assert.throws(() => hex_string_to_rgb('#1g0000'), /invalid hex string/);
+	assert.throws(() => hex_string_to_rgb('#9d6432zz'), /invalid hex string/);
 });
 
 test('hex_string_to_rgb with 8-character hex (alpha ignored)', () => {

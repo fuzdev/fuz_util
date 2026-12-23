@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { describe, test, assert } from 'vitest';
 
 import { format_bytes, to_bytes } from '#lib/bytes.ts';
@@ -56,6 +57,19 @@ describe('to_bytes', () => {
 			const result = to_bytes(new ArrayBuffer(0));
 			assert.strictEqual(result.length, 0);
 		});
+
+		test('wraps one from another realm over the same memory', () => {
+			const buffer: ArrayBuffer = runInNewContext('new Uint8Array([10, 20, 30]).buffer');
+			assert.notInstanceOf(buffer, ArrayBuffer);
+			const result = to_bytes(buffer);
+			assert.deepEqual(result, new Uint8Array([10, 20, 30]));
+			assert.strictEqual(result.buffer, buffer);
+		});
+	});
+
+	test('throws on `null` and `undefined`', () => {
+		assert.throws(() => to_bytes(null as any), TypeError);
+		assert.throws(() => to_bytes(undefined as any), TypeError);
 	});
 
 	describe('other BufferSource types', () => {

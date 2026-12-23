@@ -180,7 +180,7 @@ export const oklch_in_srgb_gamut = (lch: Readonly<Oklch>, epsilon = GAMUT_EPSILO
  * leave it and re-enter. A ramp needs every chroma up to its maximum to be representable,
  * so the scan stops at the first exit it finds.
  *
- * @param precision - how far below the exit the result may be. At 0 the search never ends.
+ * @param precision - how far below the exit the result may be
  */
 export const oklch_max_srgb_chroma = (lightness: Lightness, hue: Hue, precision = 1e-5): Chroma => {
 	if (lightness <= 0 || lightness >= 1) return 0;
@@ -204,6 +204,7 @@ export const oklch_max_srgb_chroma = (lightness: Lightness, hue: Hue, precision 
 	// binary refinement inside the crossing interval
 	while (high - low > precision) {
 		const mid = (low + high) / 2;
+		if (mid === low || mid === high) break; // adjacent floats, which a tiny `precision` can reach
 		if (in_gamut(mid)) {
 			low = mid;
 		} else {
@@ -221,8 +222,9 @@ export const oklch_to_string = (lightness: Lightness, chroma: Chroma, hue: Hue):
 	`oklch(${round(lightness, 4)} ${round(chroma, 4)} ${round(hue, 2)})`;
 
 const OKLCH_NUMBER = String.raw`[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?`;
+/** The closing `)` is optional after `oklch(`, and refused without it. */
 const OKLCH_STRING_MATCHER = new RegExp(
-	String.raw`^\s*(?:oklch\(\s*)?(none|${OKLCH_NUMBER}%?)\s+(none|${OKLCH_NUMBER}%?)\s+(none|${OKLCH_NUMBER}(?:deg)?)\s*(?:\/\s*(?:none|${OKLCH_NUMBER}%?)\s*)?\)?\s*$`,
+	String.raw`^(?:\s*oklch\(\s*|(?![^)]*\))\s*)(none|${OKLCH_NUMBER}%?)\s+(none|${OKLCH_NUMBER}%?)\s+(none|${OKLCH_NUMBER}(?:deg)?)\s*(?:\/\s*(?:none|${OKLCH_NUMBER}%?)\s*)?\)?\s*$`,
 	'iu'
 );
 

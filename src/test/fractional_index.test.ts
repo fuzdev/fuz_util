@@ -175,6 +175,11 @@ describe('jitter', () => {
 		assert.ok(!k.includes('undefined'), JSON.stringify(k));
 	});
 
+	test('a callback returning `NaN` adds the digit of 0', () => {
+		const k = fractional_index_between('a', 'b', { random: () => NaN });
+		assert.strictEqual(k, fractional_index_between('a', 'b', { random: () => 0 }));
+	});
+
 	test('defaults to Math.random when no source is injected (production path)', () => {
 		// Every other test injects a source, so the default-parameter branch
 		// is otherwise uncovered. Between-ness holds for any sample in [0, 1).
