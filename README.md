@@ -44,12 +44,6 @@ import {type Result, unwrap} from '@fuzdev/fuz_util/result.ts';
 import {random_int} from '@fuzdev/fuz_util/random.ts';
 ```
 
-`.ts` imports also work:
-
-```ts
-import {deep_equal} from '@fuzdev/fuz_util/deep_equal.ts';
-```
-
 Docs at [util.fuz.dev/docs](https://util.fuz.dev/docs).
 
 ## Features
