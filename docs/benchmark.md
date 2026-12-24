@@ -39,7 +39,7 @@ console.log(bench.table());
 # Run the full suite (compares against ./src/benchmarks/baseline.json)
 npm run benchmark
 npm run benchmark:save           # update the baseline after intentional changes
-npm run benchmark:clean          # wipe the local baseline (forces a fresh seed)
+npm run benchmark:clean          # delete the local baseline (only benchmark:save writes a new one)
 
 # Run individual benchmarks
 npm run benchmark:slugify
