@@ -10,8 +10,8 @@ design:
 
 - kitchen-sink utilities library - sorry, I wish it weren't so, JS made me do it
 - dependencies are optional ([`svelte`](https://github.com/sveltejs/svelte),
-  [`@fuzdev/blake3-wasm`](https://github.com/fuzdev/blake3), `@types/node`,
-  `@types/estree`) except two required peers:
+  [`@fuzdev/blake3-wasm`](https://github.com/fuzdev/blake3), `svelte-docinfo`,
+  `vitest`, `@types/node`, `@types/estree`) except two required peers:
   [`esm-env`](https://github.com/benmccann/esm-env) and
   [`@fuzdev/fuz_schema`](https://github.com/fuzdev/fuz_schema), which has no
   dependencies of its own; its schemas back `PackageJson`, `Url`, `fetch.ts`,
