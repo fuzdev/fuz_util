@@ -45,6 +45,7 @@ npm run benchmark:clean          # delete the local baseline (only benchmark:sav
 npm run benchmark:slugify
 npm run benchmark:deep_equal
 npm run benchmark:deep_equal_comparison
+npm run benchmark:random
 ```
 
 On gro's binary the suite is run by path with the grants it reads: it starts `git`,
@@ -429,26 +430,23 @@ consistent and reproducible results.
 # Run with --expose-gc flag
 node --expose-gc your-benchmark.js
 
-# Or with a task runner
-NODE_OPTIONS='--expose-gc' npm run benchmark
+# Or through a script that runs Node
+NODE_OPTIONS='--expose-gc' npm run my_benchmark
 ```
 
-**Per-iteration GC (most thorough, slowest):**
+**Don't force a full GC on every iteration**, as by calling `gc()` in `on_iteration`.
+It looks like a clean start for each iteration, but it can bias the results, as a full GC
+before each timed batch of calls was seen to do on Node 24:
 
-```ts
-const bench = new Benchmark({
-	duration_ms: 5000,
-	on_iteration: () => {
-		// Trigger GC after each iteration
-		if (globalThis.gc) globalThis.gc();
-	},
-});
-```
+- It can clear hidden classes that only objects made during a call used. V8 then discards the
+  optimized code built on them, and later iterations pay to compile it again.
+- It changes how memory outside the JS heap is reused, like the buffer of a typed array
+  that each call creates.
 
-This ensures each iteration starts with a clean heap, but adds significant overhead.
-Best for memory-intensive benchmarks where allocation patterns vary.
+A function that does either can get timings at two levels, so comparing it with one that does
+neither may not be fair.
 
-**Pre-task GC only (balanced approach):**
+**GC before a task:**
 
 ```ts
 bench.add({
@@ -466,6 +464,9 @@ bench.add({
 	},
 });
 ```
+
+The warmup runs after `setup`. If the function has already run, raise `warmup_iterations`, so V8 has
+the calls to compile again what the collection made it discard.
 
 **Cooldown-based GC (least intrusive):**
 
@@ -1013,7 +1014,7 @@ bench.add('test', () => {
 // 1. Run multiple times and compare
 // 2. Use consistent test data
 const SEED = 12345;
-const random = create_seeded_random(SEED);
+const random = create_random_xoshiro(SEED); // from `@fuzdev/fuz_util/random_xoshiro.ts`
 
 // 3. Increase sample size
 const bench = new Benchmark({
@@ -1039,7 +1040,9 @@ single sample also has no confidence interval or p-value.
 
 ## V8 Optimization Considerations
 
-Understanding how V8's JIT compiler works helps explain benchmark behavior.
+Understanding how V8's JIT compiler works helps explain benchmark behavior. The details change between
+versions, so check a function on yours as in
+[Checking Optimization Status](#checking-optimization-status-advanced).
 
 ### V8's Compilation Tiers
 
@@ -1047,19 +1050,24 @@ V8 (Node.js's JS engine) compiles code through multiple tiers:
 
 1. **Ignition (Interpreter)**: First execution - interprets bytecode directly. Slowest but starts immediately.
 2. **Sparkplug (Baseline)**: After a few calls - generates simple machine code without optimization. Fast startup, moderate performance.
-3. **TurboFan (Optimizing)**: After many calls (~100-1000+) - generates highly optimized machine code based on type feedback. Fastest, but takes time to compile.
+3. **Maglev (Optimizing)**: After hundreds of calls or more - quickly generates machine code optimized with type feedback.
+4. **TurboFan (Optimizing)**: After thousands of calls or more - generates highly optimized machine code based on type feedback. Fastest, but takes time to compile.
+
+The call counts for the last two are for small functions on Node 24 and 26, and the thresholds change
+between V8 versions. A function that loops a lot inside each call reaches those tiers in fewer calls.
 
 **Why this matters for benchmarks:**
 
 - The first few iterations may be 10-100x slower than optimized code
-- Warmup iterations allow V8 to reach TurboFan optimization before measurement
-- Default 10 warmup iterations is sufficient for most functions, but complex ones may need more
+- The default 10 warmup iterations are too few for V8 to optimize a small function on Node 24 and 26, so that happens during measurement
+- A fast function runs so many iterations that the slow first ones weigh little
+- A slow function that stops near `min_iterations` may be measured partly before it's optimized, so it may need more warmup
 
-**Recommendation**: For complex functions, use 20-50 warmup iterations:
+**Recommendation**: For a slow function, raise `warmup_iterations` until the results stop changing:
 
 ```ts
 const bench = new Benchmark({
-	warmup_iterations: 50,
+	warmup_iterations: 500,
 });
 ```
 
@@ -1100,28 +1108,31 @@ node --allow-natives-syntax your-benchmark.js
 
 ```ts
 function check_optimization(fn) {
-	// Force optimization attempt
+	// Force an optimization attempt. Without these lines, the status is what V8 did on its own.
+	%PrepareFunctionForOptimization(fn);
+	fn();
 	%OptimizeFunctionOnNextCall(fn);
 	fn();
 
-	const status = %GetOptimizationStatus(fn);
-	// Status is a bitmask:
-	// 1 = is function
-	// 2 = is never optimized
-	// 4 = is always optimized
-	// 8 = is maybe deoptimized
-	// 16 = is optimized
-	// 32 = is optimized by TurboFan
-	// 64 = is interpreted
-	// 128 = is marked for optimization
-	// 256 = is marked for concurrent optimization
-	// 512 = is executing
-
-	if (status & 16) console.log('Function is optimized');
-	if (status & 64) console.log('Function is interpreted');
-	if (status & 8) console.log('Function was deoptimized');
+	console.log(%GetOptimizationStatus(fn));
 }
 ```
+
+The status is a bitmask whose bits move between V8 versions. These are the ones that say
+how the function runs:
+
+| Status      | Node 24 | Node 26 |
+| ----------- | ------- | ------- |
+| optimized   | 16      | 8       |
+| by Maglev   | 32      | 16      |
+| by TurboFan | 64      | 32      |
+| interpreted | 128     | 64      |
+
+A function that V8 deoptimized loses the optimized bit until V8 optimizes it again. Run with
+`--trace-deopt` to see each deoptimization and its reason.
+
+For the rest, and for other versions, see `OptimizationStatus` in V8's
+`src/runtime/runtime.h`, at the version in `process.versions.v8`.
 
 **Note**: `--allow-natives-syntax` exposes internal V8 functions and should only be used for debugging, not in production code.
 
@@ -1131,7 +1142,7 @@ Each iteration requires two `timer.now()` calls. On Node.js with `process.hrtime
 
 - **>1μs**: Timer overhead is <5% - negligible
 - **100ns-1μs**: Timer overhead is 5-50% - noticeable
-- **<100ns**: Timer overhead dominates - consider batching (future feature)
+- **<100ns**: Timer overhead dominates - loop inside the task function to time many calls together
 
 The library pre-allocates the timing array to avoid GC pressure during measurement, but timer overhead cannot be eliminated.
 

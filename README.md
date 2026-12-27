@@ -19,7 +19,7 @@ design:
 - mix of JS module environments - browser-only and universal
 - mostly small pure functions
 - all TypeScript, for styles and Svelte and SvelteKit
-  see <a href="https://github.com/fuz-dev/fuz">@fuzdev/fuz_ui</a>
+  see <a href="https://github.com/fuzdev/fuz_ui">@fuzdev/fuz_ui</a>
 - complements the modern web platform, drops legacy quickly
 - kinda minimal in many ways but also not, treeshakes well
 - includes a benchmarking library with rich statistical analysis
@@ -63,7 +63,7 @@ gro build
 ## Test
 
 For more see [Vitest](https://github.com/vitest-dev/vitest)
-and [Gro's test docs](https://github.com/feltjs/gro/blob/main/src/docs/test.md).
+and [Gro's test docs](https://github.com/fuzdev/gro/blob/main/src/docs/test.md).
 
 ```bash
 gro test
@@ -73,7 +73,7 @@ gro test -- --forwarded-args 'to vitest'
 
 ## Deploy
 
-[Deploy](https://github.com/feltjs/gro/blob/main/src/docs/deploy.md)
+[Deploy](https://github.com/fuzdev/gro/blob/main/src/docs/deploy.md)
 (build, commit, and push) to the `deploy` branch, e.g. for GitHub Pages:
 
 ```bash
