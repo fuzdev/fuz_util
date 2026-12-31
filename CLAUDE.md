@@ -151,8 +151,8 @@ and `info` otherwise, and colors are off. fuz_util's own Vitest setup
   is `false` here. The Rust side has no jitter.
   `src/test/fractional_index_vectors.json` is duplicated there byte for byte,
   and both test suites assert it. When a change fails it, fix the
-  implementation, not the vectors: changing them redefines the order, in both
-  repos together.
+  implementation, not the vectors: changing them changes which keys are
+  generated, in both repos together.
 - **`fact_store.ts`** is the interface only: backend implementations live
   downstream (zero backend deps here). `refs` are declared, never extracted from
   the bytes. The Rust crate `fuz_fact` has a twin of the interface.

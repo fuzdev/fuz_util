@@ -27,6 +27,14 @@ const ALPHABET_LEN = FRACTIONAL_INDEX_ALPHABET.length;
 const FIRST_DIGIT = FRACTIONAL_INDEX_ALPHABET[0]!; // '0'
 /** The alphabet's middle digit, `'V'`. */
 const MID_DIGIT = FRACTIONAL_INDEX_ALPHABET[Math.floor(ALPHABET_LEN / 2)]!;
+const LAST_DIGIT = FRACTIONAL_INDEX_ALPHABET[ALPHABET_LEN - 1]!; // 'z'
+
+/**
+ * The most digits in a counter of `step_counter`. A counter of three digits takes about 230,000
+ * steps before the key grows by a digit. A wider one adds more digits at once, so it needs more
+ * room below `FRACTIONAL_INDEX_LENGTH_MAX`.
+ */
+const COUNTER_WIDTH_MAX = 3;
 
 /**
  * The grammar of a key: one or more base62 digits. It is looser than what the generators emit, so
@@ -39,9 +47,11 @@ export const FRACTIONAL_INDEX_REGEX = /^[0-9A-Za-z]+$/;
  * The most characters a bound or a generated key can have. The generators throw past it. The
  * algorithm needs no limit: the cap bounds what a client can make a server store.
  *
- * A long-lived list can reach it, after about 6,000 inserts at one end, or about 400 that narrow
- * one gap from both sides. To shorten a list's keys, replace them all with
- * `fractional_indices_between(null, null, n)`.
+ * A list can reach it after about 400 inserts that narrow one gap from both sides. Inserts at one
+ * end, or always right after or right before the same item, hardly lengthen keys: 300,000 of them
+ * add about 10 characters at most. A new key can be a few characters longer than its bounds, so a
+ * list that already has keys near the cap can reach it at once. To shorten a list's keys, replace
+ * them all with `fractional_indices_between(null, null, n)`.
  */
 export const FRACTIONAL_INDEX_LENGTH_MAX = 200;
 
@@ -151,9 +161,7 @@ export const fractional_index_between = (
 };
 
 /**
- * `n` keys in increasing order, all strictly between `a` and `b`, made by recursive bisection. For
- * a thousand or more they are shorter on average than keys appended one at a time with
- * `fractional_index_between`.
+ * `n` keys in increasing order, all strictly between `a` and `b`, made by recursive bisection.
  *
  * @throws Error if `n` is negative or not an integer, and wherever `fractional_index_between`
  * does. With an `n` of 0 the bounds are still checked, but not whether a key fits between them.
@@ -206,22 +214,54 @@ const mid_between = (a: string | null, b: string | null): string => {
 };
 
 /**
+ * Steps `key` up or down past its end. What it returns stays on that side of `key` whatever digits
+ * are added to it, and doesn't end in `'0'`.
+ *
+ * `key` is read as a run of `'z'`s going up, or of `'0'`s going down, and then a counter, one digit
+ * wider than the run is long, up to `COUNTER_WIDTH_MAX`. So going up from `'V'` gives `'W'` …
+ * `'y'`, `'z01'` … `'zyz'`, `'zz001'`, and going down gives `'U'` … `'1'`, `'0zz'` … `'011'`,
+ * `'00zzz'`. Digits past the counter are dropped, or each call's jitter would carry into the next,
+ * and missing ones count as `'0'`.
+ *
+ * Going down, `key` needs a digit other than `'0'`.
+ */
+const step_counter = (key: string, up: boolean): string => {
+	const run_digit = up ? LAST_DIGIT : FIRST_DIGIT;
+	let i = 0;
+	while (key[i] === run_digit) i++;
+	const run = key.slice(0, i);
+	const width = Math.min(i + 1, COUNTER_WIDTH_MAX);
+	let n = 0;
+	for (const digit of key.slice(i, i + width).padEnd(width, FIRST_DIGIT)) {
+		n = n * ALPHABET_LEN + digit_index(digit);
+	}
+	const step = (value: number): number => (up ? value + 1 : Math.max(value - 1, 0));
+	n = step(n);
+	// Skip a counter that ends in '0'. Stripping the '0' would leave a prefix of the counter, which
+	// going down can sort above `key` once jitter is added.
+	if (n % ALPHABET_LEN === 0) n = step(n);
+	let counter = '';
+	for (let j = 0; j < width; j++) {
+		counter = FRACTIONAL_INDEX_ALPHABET[n % ALPHABET_LEN]! + counter;
+		n = Math.floor(n / ALPHABET_LEN);
+	}
+	if (counter[0] !== run_digit) return run + counter;
+	// Used up: it would read as a longer run, so start that run's counter.
+	const next_width = Math.min(width + 1, COUNTER_WIDTH_MAX);
+	return (
+		run + run_digit + (up ? '1'.padStart(next_width, FIRST_DIGIT) : LAST_DIGIT.repeat(next_width))
+	);
+};
+
+/**
  * A key that sorts below `b` and keeps its first `start_j` digits, or `null` when every digit
  * after those is `'0'` and none fits.
- *
- * Takes one off the first of those that isn't `'0'` and drops the rest. Stepping by one rather than
- * halving gets about 31 prepends out of each added digit, where halving would get about 5.
  */
 const step_below = (b: string, start_j: number): string | null => {
 	let j = start_j;
 	while (j < b.length && b[j] === FIRST_DIGIT) j++;
 	if (j === b.length) return null;
-	const idx = digit_index(b[j]!);
-	if (idx > 1) {
-		return b.slice(0, j) + FRACTIONAL_INDEX_ALPHABET[idx - 1];
-	}
-	// idx === 1 — extend with '0' + mid digit.
-	return b.slice(0, j) + FIRST_DIGIT + MID_DIGIT;
+	return b.slice(0, start_j) + step_counter(b.slice(start_j), false);
 };
 
 const smaller_than = (b: string): string => {
@@ -235,21 +275,10 @@ const smaller_than = (b: string): string => {
 };
 
 /**
- * A key that sorts above `a`, which can be empty.
- *
- * Adds one to the first digit below `'z'` and drops the rest, so the result isn't the smallest
- * such key: `'V'` gives `'W'`, though `'V1'` also sorts above it. Keeping the rest would carry each
- * call's jitter into the next, and every append would make the key longer.
+ * A key that sorts above `a`, which can be empty. It isn't the smallest such key: `'V'` gives
+ * `'W'`, though `'V1'` also sorts above it.
  */
-const larger_than = (a: string): string => {
-	for (let i = 0; i < a.length; i++) {
-		const idx = digit_index(a[i]!);
-		if (idx < ALPHABET_LEN - 1) {
-			return a.slice(0, i) + FRACTIONAL_INDEX_ALPHABET[idx + 1];
-		}
-	}
-	return a + MID_DIGIT;
-};
+const larger_than = (a: string): string => (a === '' ? MID_DIGIT : step_counter(a, true));
 
 /** Assumes that `a < b`. */
 const strict_between = (a: string, b: string): string => {

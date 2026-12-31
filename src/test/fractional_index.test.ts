@@ -7,6 +7,8 @@ import {
 	fractional_index_between,
 	fractional_indices_between
 } from '#lib/fractional_index.ts';
+import { random_int } from '#lib/random.ts';
+import { create_random_xoshiro } from '#lib/random_xoshiro.ts';
 import vectors from './fractional_index_vectors.json' with { type: 'json' };
 
 /** Assert a generated key obeys the generator's emitted invariants. */
@@ -94,14 +96,18 @@ describe('fractional_index_between — deterministic mids (no jitter)', () => {
 		);
 	});
 
-	test('a bound one digit under the cap still generates (key lands exactly at cap)', () => {
-		// Complements the over-cap throw: 199 all-'z' extends to 200 (≤ cap) and
-		// succeeds; 200 would extend to 201 and throw. Pins the exact boundary.
-		const near = 'z'.repeat(FRACTIONAL_INDEX_LENGTH_MAX - 1);
+	test('a key can land exactly at the cap, and one digit more throws', () => {
+		// A step past `'z'`s adds a counter of three digits: 197 extend to 200 (≤ cap),
+		// and 198 would extend to 201.
+		const near = 'z'.repeat(FRACTIONAL_INDEX_LENGTH_MAX - 3);
 		const k = fractional_index_between(near, null, { jitter: false });
 		assert.strictEqual(k.length, FRACTIONAL_INDEX_LENGTH_MAX);
 		assert.ok(near < k);
 		assert_valid_key(k);
+		assert.throws(
+			() => fractional_index_between(near + 'z', null, { jitter: false }),
+			/generated key exceeds length cap \(201 > 200\)/
+		);
 	});
 });
 
@@ -122,8 +128,8 @@ describe('fractional_index_between — invariant violations throw', () => {
 	});
 
 	test('throws when bounds are too long to fit a key under the cap', () => {
-		// An at-cap all-'z' lower bound forces `larger_than` to extend by a
-		// digit, pushing the generated key over the cap. The output check
+		// An at-cap all-'z' lower bound forces `larger_than` to extend it,
+		// pushing the generated key over the cap. The output check
 		// fails fast here rather than emitting a key the wire would reject.
 		const at_cap = 'z'.repeat(FRACTIONAL_INDEX_LENGTH_MAX);
 		assert.throws(
@@ -326,6 +332,93 @@ describe('sequential insert stress — keys stay ordered and bounded', () => {
 	});
 });
 
+describe('growth at one end', () => {
+	const ends: Array<[label: string, a: string | null, b: string | null, up: boolean]> = [
+		['append', null, null, true],
+		['prepend', null, null, false],
+		['right after an item', 'a', 'b', false],
+		['right before an item', 'a', 'b', true]
+	];
+	for (const jitter of [false, true]) {
+		test.each(ends)(`%s keeps keys short, jitter ${jitter}`, (_label, first_a, first_b, up) => {
+			const random = create_random_xoshiro(1);
+			let a = first_a;
+			let b = first_b;
+			let longest = 0;
+			for (let i = 0; i < 10_000; i++) {
+				const k = fractional_index_between(a, b, { jitter, random });
+				if ((a !== null && a >= k) || (b !== null && k >= b)) {
+					assert.fail(`${k} is not between ${a} and ${b}`);
+				}
+				longest = Math.max(longest, k.length);
+				if (up) a = k;
+				else b = k;
+			}
+			assert.isAtMost(longest, jitter ? 9 : 6);
+		});
+	}
+
+	test('a list with long keys grows by a few characters', () => {
+		for (const [first_a, first_b] of [
+			['z'.repeat(160) + 'V8k', null],
+			[null, '0'.repeat(160) + 'V8k']
+		] as const) {
+			let a: string | null = first_a;
+			let b: string | null = first_b;
+			for (let i = 0; i < 1000; i++) {
+				const k = fractional_index_between(a, b, { jitter: false });
+				assert.ok((a === null || a < k) && (b === null || k < b));
+				assert.isAtMost(k.length, 164);
+				if (first_a === null) b = k;
+				else a = k;
+			}
+		}
+	});
+});
+
+describe('every bracket of short keys', () => {
+	test('gives a key inside it whatever jitter is added, or throws when none fits', () => {
+		// These digits are the ones next to a run and to a carry, and five of them reach a
+		// counter of full width.
+		const keys: Array<string> = [];
+		let last = [''];
+		for (let i = 0; i < 5; i++) {
+			last = last.flatMap((k) => ['0', '1', 'y', 'z'].map((digit) => k + digit));
+			keys.push(...last);
+		}
+		keys.sort();
+		const failures: Array<string> = [];
+		const check = (a: string | null, b: string | null): void => {
+			// the one shape that no key fits: all `'0'`s between `a` and `b`
+			const too_tight =
+				b !== null && b.startsWith(a ?? '') && /^0*$/.test(b.slice(a === null ? 0 : a.length));
+			let k: string;
+			try {
+				k = fractional_index_between(a, b, { jitter: false });
+			} catch (_error) {
+				if (!too_tight) failures.push(`(${a}, ${b}) throws`);
+				return;
+			}
+			// Jitter adds at most `'zzz'`, and any other suffix sorts between that and none.
+			if (
+				too_tight ||
+				k.endsWith('0') ||
+				(a !== null && a >= k) ||
+				(b !== null && k + 'zzz' >= b)
+			) {
+				failures.push(`(${a}, ${b}) gives ${k}`);
+			}
+		};
+		check(null, null);
+		for (let i = 0; i < keys.length; i++) {
+			check(keys[i]!, null);
+			check(null, keys[i]!);
+			for (let j = i + 1; j < keys.length; j++) check(keys[i]!, keys[j]!);
+		}
+		assert.deepStrictEqual(failures.slice(0, 10), []);
+	});
+});
+
 describe('random neighbor-insertion simulation', () => {
 	test('inserting at random positions keeps the list globally ordered and unique', () => {
 		// The gold-standard fractional-index property: build a list by
@@ -382,6 +475,60 @@ describe('random neighbor-insertion simulation', () => {
 		}
 		assert.strictEqual(new Set(keys).size, keys.length, 'all keys unique');
 		assert.deepStrictEqual(keys, [...keys].sort(), 'array order equals lex order');
+	});
+});
+
+describe('keys made by another step', () => {
+	// The generator once stepped a single digit after a run of `'z'`s or `'0'`s, and lists still
+	// hold the keys it made: a run, one digit, then jitter.
+	const stored = [
+		'003rg7',
+		'004kmU',
+		'004lpul',
+		'00BNRZd',
+		'00JNUF',
+		'00QoSn',
+		'060zC',
+		'0FnA4',
+		'0P4Gw',
+		'5cDa',
+		'EO1g',
+		'N6un',
+		'WDjX',
+		'gK9I',
+		'oHMQ',
+		'ws6o',
+		'zh12hy',
+		'zr3lh',
+		'zzsYL',
+		'zzzyWYV',
+		'zzzzs284',
+		'zzzzzIeYT',
+		'zzzzzOnfZ',
+		'zzzzzPLPU',
+		'zzzzzQUZi'
+	];
+
+	test('new keys sort among them, at the ends and in every gap', () => {
+		const random = create_random_xoshiro(2);
+		const keys = [...stored];
+		for (let i = 0; i < 5000; i++) {
+			// a third of the inserts at each end, and a third anywhere
+			const where = random_int(0, 2, random);
+			const pos = where === 0 ? 0 : where === 1 ? keys.length : random_int(0, keys.length, random);
+			keys.splice(
+				pos,
+				0,
+				fractional_index_between(keys[pos - 1] ?? null, keys[pos] ?? null, { random })
+			);
+		}
+		assert.deepStrictEqual(keys, [...keys].sort());
+		assert.strictEqual(new Set(keys).size, keys.length);
+		assert.deepStrictEqual(
+			keys.filter((k) => stored.includes(k)),
+			stored
+		);
+		for (const k of keys) assert_valid_key(k);
 	});
 });
 
