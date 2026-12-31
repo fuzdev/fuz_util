@@ -39,18 +39,15 @@ export const omit = <T extends Record<K, any>, K extends keyof T>(
 	return result;
 };
 
-/**
- * Creates an object with the properties of `obj` that pass `should_pick`, whose `key` is always a
- * string, even where `K` is a number.
- */
+/** Creates an object with the properties of `obj` that pass `should_pick`. */
 export const pick_by = <T extends Record<K, any>, K extends string | number>(
 	obj: T,
-	should_pick: (value: any, key: K) => boolean
+	should_pick: (value: any, key: string) => boolean
 ): Partial<T> => {
 	const result = {} as Partial<T>;
 	for (const key in obj) {
 		const value = obj[key];
-		if (should_pick(value, key as any)) {
+		if (should_pick(value, key)) {
 			result[key] = value;
 		}
 	}

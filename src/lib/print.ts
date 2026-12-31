@@ -162,7 +162,23 @@ const print_object = (value: object): string => {
  */
 export const print_error = (err: Error): string => {
 	const { stack, message } = (err as Error | null | undefined) ?? ({} as Partial<Error>);
-	return st('yellow', stack ?? (message ? `Error: ${message}` : `Unknown error: ${String(err)}`));
+	return st(
+		'yellow',
+		typeof stack === 'string'
+			? stack
+			: message
+				? `Error: ${to_text(message)}`
+				: `Unknown error: ${to_text(err)}`
+	);
+};
+
+/** `String(value)`, or like `[object Object]` when that throws, as for `Object.create(null)`. */
+const to_text = (value: unknown): string => {
+	try {
+		return String(value);
+	} catch {
+		return Object.prototype.toString.call(value);
+	}
 };
 
 /** Formats a timing in milliseconds as `12ms ← key`, or `... ← key` when it's `undefined`. */

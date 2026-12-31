@@ -1,5 +1,5 @@
 import { test, assert, describe } from 'vitest';
-import { parse } from 'svelte/compiler';
+import { compile, parse } from 'svelte/compiler';
 import type { Expression, ImportDeclaration } from 'estree';
 
 import {
@@ -410,6 +410,25 @@ describe('extract_static_string', () => {
 	});
 });
 
+/** Declarations that have the type `type` in an annotation, and don't declare its name. */
+const type_uses = (type: string): Array<[label: string, instance: string, template: string]> => [
+	['a variable', `let a: ${type} | undefined = $state();`, ''],
+	['destructured props', `let {a = $bindable()}: {a?: ${type}} = $props();`, ''],
+	['a nested type', `let {a}: {a: Array<{b: ${type}}>} = $props();`, ''],
+	['a `var` in a block', `if (ok) { var {a}: {a: ${type}} = other; }`, ''],
+	['a parameter in a default value', `let {a = (b: ${type}) => b} = $props();`, ''],
+	['a snippet parameter', '', `{#snippet s(a: ${type})}{a}{/snippet}`],
+	['an optional snippet parameter', '', `{#snippet s(a?: ${type})}{a}{/snippet}`],
+	['a snippet parameter with a default', '', `{#snippet s(a: ${type} = b)}{a}{/snippet}`],
+	['a destructured snippet parameter', '', `{#snippet s({a}: {a: ${type}})}{a}{/snippet}`],
+	['an each item', '', `{#each items as a: ${type}}{a}{/each}`],
+	['a destructured each item', '', `{#each items as {a}: {a: ${type}}}{a}{/each}`],
+	['an await value', '', `{#await p then a: ${type}}{a}{/await}`],
+	['an await error', '', `{#await p}{:catch a: ${type}}{a}{/await}`],
+	['a const tag', '', `{#if ok}{@const a: ${type} = b}{a}{/if}`],
+	['a destructured const tag', '', `{#if ok}{@const {a}: {a: ${type}} = b}{a}{/if}`]
+];
+
 describe('build_static_bindings', () => {
 	test('resolves const string literal', () => {
 		const ast = parse(
@@ -728,6 +747,27 @@ ${template}`,
 			assert.deepEqual([...build_static_bindings(ast)], [['other', 'hi!']]);
 		}
 	);
+
+	test.each(type_uses('typeof label'))(
+		'keeps a const that a declaration has only in its type: %s',
+		(_label, instance, template) => {
+			const source = `<script module lang="ts">const label = 'hi';</script>
+<script lang="ts">${instance}</script>
+${template}`;
+			compile(source, { generate: false }); // Svelte allows it
+			const bindings = build_static_bindings(parse(source, { modern: true }));
+			assert.deepEqual([...bindings], [['label', 'hi']]);
+		}
+	);
+
+	test('leaves out a const that is declared again beside a type that has its name', () => {
+		const ast = parse(
+			`<script lang="ts">const label = 'hi';</script>
+{#snippet s({a: label}: {a: typeof label})}{label}{/snippet}`,
+			{ modern: true }
+		);
+		assert.equal(build_static_bindings(ast).size, 0);
+	});
 
 	const template_references: Array<[label: string, template: string]> = [
 		['each expression', `{#each label as l, i (label)}{l}{i}{/each}`],
@@ -1064,6 +1104,94 @@ ${template}`,
 		assert.ok(names.has('Code'));
 		assert.equal(names.size, 2);
 	});
+
+	const instance_shadows: Array<[label: string, instance: string]> = [
+		['a function', 'function Mdz() {}'],
+		['an exported function', 'export function Mdz() {}'],
+		['a class', 'class Mdz {}'],
+		['a `var` in a block', '{ var Mdz = other; }'],
+		['a `var` in a loop', 'for (var Mdz of others) {}'],
+		['a destructured `var` in a block', 'if (ok) { var {Mdz} = other; }']
+	];
+	test.each(instance_shadows)(
+		'leaves out a module import the instance script declares again: %s',
+		(_label, instance) => {
+			const source = `<script module>
+	import Mdz from '@fuzdev/fuz_ui/Mdz.svelte';
+	import Other from '@fuzdev/fuz_ui/Mdz.svelte';
+</script>
+<script>${instance}</script>
+<Mdz content="x" />`;
+			compile(source, { generate: false }); // Svelte allows it
+			const names = resolve_component_names(parse(source, { modern: true }), [
+				'@fuzdev/fuz_ui/Mdz.svelte'
+			]);
+			assert.deepEqual([...names.keys()], ['Other']);
+		}
+	);
+
+	// Svelte refuses a name that both scripts import, but only after the preprocessors have run
+	test('leaves out a module import the instance script imports from elsewhere', () => {
+		const ast = parse(
+			`<script module>import Mdz from '@fuzdev/fuz_ui/Mdz.svelte';</script>
+<script>import Mdz from './Other.svelte';</script>`,
+			{ modern: true }
+		);
+		assert.equal(resolve_component_names(ast, ['@fuzdev/fuz_ui/Mdz.svelte']).size, 0);
+	});
+
+	test("resolves a name both scripts import to the instance script's import", () => {
+		const ast = parse(
+			`<script module>import {Mdz} from '@fuzdev/fuz_ui/Mdz.svelte';</script>
+<script>import Mdz from '#lib/Mdz.svelte';</script>`,
+			{ modern: true }
+		);
+		const names = resolve_component_names(ast, ['@fuzdev/fuz_ui/Mdz.svelte', '#lib/Mdz.svelte']);
+		assert.equal(names.size, 1);
+		assert.equal(names.get('Mdz')!.import_node, ast.instance!.content.body[0]);
+	});
+
+	test("lists the instance script's imports first", () => {
+		const ast = parse(
+			`<script module>import A from './M.svelte'; import B from './M.svelte';</script>
+<script>import C from './M.svelte'; import D from './M.svelte';</script>`,
+			{ modern: true }
+		);
+		const names = resolve_component_names(ast, ['./M.svelte']);
+		assert.deepEqual([...names.keys()], ['C', 'D', 'A', 'B']);
+	});
+
+	test.each(type_uses('Mdz'))(
+		'keeps an import that a declaration has only in its type: %s',
+		(_label, instance, template) => {
+			const source = `<script module lang="ts">import Mdz from '@fuzdev/fuz_ui/Mdz.svelte';</script>
+<script lang="ts">${instance}</script>
+<Mdz content="x" />
+${template}`;
+			compile(source, { generate: false }); // Svelte allows it
+			const names = resolve_component_names(parse(source, { modern: true }), [
+				'@fuzdev/fuz_ui/Mdz.svelte'
+			]);
+			assert.deepEqual([...names.keys()], ['Mdz']);
+		}
+	);
+
+	const type_declarations: Array<[label: string, instance: string]> = [
+		['a type import', `import type Mdz from './Other.svelte';`],
+		['an interface', 'interface Mdz {}'],
+		['a type alias', 'type Mdz = string;']
+	];
+	test.each(type_declarations)(
+		'leaves out a module import whose name the instance script declares as a type: %s',
+		(_label, instance) => {
+			const ast = parse(
+				`<script module lang="ts">import Mdz from '@fuzdev/fuz_ui/Mdz.svelte';</script>
+<script lang="ts">${instance}</script>`,
+				{ modern: true }
+			);
+			assert.equal(resolve_component_names(ast, ['@fuzdev/fuz_ui/Mdz.svelte']).size, 0);
+		}
+	);
 
 	test('skips import type declaration', () => {
 		const ast = parse(

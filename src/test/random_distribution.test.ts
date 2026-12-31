@@ -10,6 +10,7 @@
 
 import { describe, test, assert } from 'vitest';
 
+import { random_int, shuffle } from '#lib/random.ts';
 import { create_random_alea } from '#lib/random_alea.ts';
 import { create_random_xoshiro } from '#lib/random_xoshiro.ts';
 import { stats_mean, stats_variance, stats_std_dev } from '#lib/stats.ts';
@@ -434,5 +435,21 @@ describe('bad generators fail at least one test', () => {
 				4
 			)}, std_err=${std_dev_error.toFixed(4)})`
 		);
+	});
+});
+
+describe('shuffle', () => {
+	test('every order of 3 items is equally likely', () => {
+		const prng = create_random_xoshiro(42);
+		const counts: Map<string, number> = new Map();
+		for (let i = 0; i < N; i++) {
+			const order = shuffle(['a', 'b', 'c'], (min, max) => random_int(min, max, prng)).join('');
+			counts.set(order, (counts.get(order) ?? 0) + 1);
+		}
+		assert.strictEqual(counts.size, 6);
+		for (const [order, count] of counts) {
+			// a swap with any index would give shares of 4/27 and 5/27, off by about 0.0185
+			assert.closeTo(count / N, 1 / 6, 0.005, order);
+		}
 	});
 });

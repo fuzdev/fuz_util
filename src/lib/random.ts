@@ -31,9 +31,6 @@ export const random_item = <T extends ReadonlyArray<any>>(
 /**
  * Shuffles `array` in place and returns it.
  *
- * With three or more items, some orders are likelier than others, because each item swaps with
- * any index and not only with those left to shuffle, as in a Fisher-Yates shuffle.
- *
  * @param random - picks an integer from its first argument to its second, both included, as
  * `random_int` does. A PRNG passed here typechecks and corrupts the array: pass
  * `(min, max) => random_int(min, max, prng)`.
@@ -43,10 +40,9 @@ export const shuffle: <T extends Array<any>>(array: T, random?: typeof random_in
 	array,
 	random = random_int
 ) => {
-	const { length } = array;
-	const max = length - 1;
-	for (let i = 0; i < length; i++) {
-		const index = random(0, max);
+	const max = array.length - 1;
+	for (let i = 0; i < max; i++) {
+		const index = random(i, max);
 		if (i === index) continue;
 		const item = array[index];
 		array[index] = array[i];

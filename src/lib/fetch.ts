@@ -418,23 +418,31 @@ export const to_fetch_value_cache_key = async (
 export const serialize_cache = (cache: FetchValueCache): string =>
 	JSON.stringify(Array.from(cache.entries()));
 
+/** The entries of a cache, whose keys and items `deserialize_cache` checks one by one. */
+const SerializedCache = s.array(
+	s.pipe(
+		s.array(s.unknown),
+		s.check((entry: Array<unknown>) => entry.length === 2, 'a [key, item] pair')
+	)
+);
+
 /**
  * Converts a serialized cache string to a `FetchValueCache`,
  * validating each key and item.
  *
  * @throws SyntaxError when `serialized` isn't JSON
- * @throws SchemaError when a key or an item doesn't match
+ * @throws SchemaError when the JSON isn't an array of `[key, item]` pairs, or a key or an item
+ * doesn't match
  */
 export const deserialize_cache = (serialized: string): FetchValueCache => {
 	const cache: FetchValueCache = new Map();
-	let index = 0;
-	for (const [key, item] of new Map<unknown, unknown>(JSON.parse(serialized))) {
+	const entries = s.parse_or_throw(SerializedCache, JSON.parse(serialized));
+	for (const [index, [key, item]] of entries.entries()) {
 		const parsed_key = s.parse(FetchValueCacheKey, key);
 		if (!parsed_key.ok) throw to_entry_error(index, parsed_key.issues);
 		const parsed_item = s.parse(FetchValueCacheItem, item);
 		if (!parsed_item.ok) throw to_entry_error(parsed_key.value, parsed_item.issues);
 		cache.set(parsed_key.value, parsed_item.value);
-		index++;
 	}
 	return cache;
 };

@@ -80,11 +80,11 @@ export const PackageJson = s.loose_object({
 		meta(
 			s.pipe(
 				s.string,
-				s.check((v: string) => count_graphemes(v) === 1, 'a single unicode character')
+				s.check((v: string) => count_graphemes(v) === 1, 'a single grapheme')
 			),
 			{
 				description:
-					"a Fuz extension that's a single unicode character that represents this project"
+					"a Fuz extension that's a single grapheme, such as an emoji, that represents this project"
 			}
 		)
 	),

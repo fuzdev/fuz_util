@@ -86,7 +86,7 @@ describe('PackageJson', () => {
 		const parsed = s.parse(PackageJson, { name: 'abc', glyph: 'ab' });
 		assert.ok(!parsed.ok);
 		assert.deepEqual(parsed.issues.map(s.format_issue), [
-			'glyph: expected a single unicode character, received string'
+			'glyph: expected a single grapheme, received string'
 		]);
 	});
 

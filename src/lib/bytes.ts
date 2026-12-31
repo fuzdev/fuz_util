@@ -3,16 +3,21 @@ const encoder = new TextEncoder();
 /**
  * Encodes a string as UTF-8, or wraps binary data in a `Uint8Array` over the same memory. A
  * `Uint8Array` is returned as it is.
+ *
+ * @throws TypeError if `data` is anything else, a bare `SharedArrayBuffer` included, though a view
+ * over one is fine
  */
 export const to_bytes = (data: Uint8Array | BufferSource | string): Uint8Array => {
 	if (typeof data === 'string') return encoder.encode(data);
-	if (data instanceof Uint8Array) return data;
-	// `instanceof` fails across realms, and `new Uint8Array(null)` is empty where this must throw
-	if (Object.prototype.toString.call(data) === '[object ArrayBuffer]') {
-		return new Uint8Array(data as ArrayBuffer);
+	// `isView` and the tag hold across realms, where `instanceof` fails
+	if (ArrayBuffer.isView(data)) {
+		return data instanceof Uint8Array
+			? data
+			: new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
 	}
-	const view = data as ArrayBufferView;
-	return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+	const tag = Object.prototype.toString.call(data);
+	if (tag === '[object ArrayBuffer]') return new Uint8Array(data);
+	throw new TypeError(`expected a string, an ArrayBuffer, or a view of one, received ${tag}`);
 };
 
 /**

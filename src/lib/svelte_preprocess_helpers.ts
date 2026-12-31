@@ -197,14 +197,10 @@ export const build_static_bindings = (ast: AST.Root): Map<string, string> => {
 	const bindings: Map<string, string> = new Map();
 	for (const script of [ast.module, ast.instance]) {
 		if (!script) continue;
-		const declarations = script.content.body.map((node) =>
-			node.type === 'ExportNamedDeclaration' ? node.declaration : node
-		);
 		// a name declared here hides the module's, whether or not its own value is static
-		const script_patterns: Array<unknown> = declarations.flatMap(get_declared_patterns);
-		collect_nested_vars(script.content.body, script_patterns);
-		delete_declared_names(bindings, script_patterns);
-		for (const node of declarations) {
+		delete_script_names(bindings, script);
+		for (const statement of script.content.body) {
+			const node = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
 			if (node?.type !== 'VariableDeclaration' || node.kind !== 'const') continue;
 			for (const declarator of node.declarations) {
 				if (declarator.id.type !== 'Identifier') continue;
@@ -224,13 +220,35 @@ export const build_static_bindings = (ast: AST.Root): Map<string, string> => {
 /**
  * Deletes the names that `patterns` declare. A name that is only read in a pattern, such as in a
  * default value, is deleted too, which leaves work for the runtime but never gives a wrong result.
+ * One that is only in a type annotation is kept.
  */
 const delete_declared_names = (names: Map<string, unknown>, patterns: Array<unknown>): void => {
+	const annotations: Set<unknown> = new Set();
+	collect_type_annotations(patterns, annotations);
 	for (const name of names.keys()) {
-		if (patterns.some((p) => p === name || has_identifier_in_tree(p, name))) {
+		if (patterns.some((p) => p === name || has_identifier_in_tree(p, name, annotations))) {
 			names.delete(name);
 		}
 	}
+};
+
+/** Collects the outermost type annotations under `node`, such as the `: T` of a parameter. */
+const collect_type_annotations = (node: unknown, annotations: Set<unknown>): void => {
+	if (node === null || typeof node !== 'object') return;
+	if ((node as { type?: unknown }).type === 'TSTypeAnnotation') {
+		annotations.add(node);
+		return;
+	}
+	for (const child of Object.values(node)) collect_type_annotations(child, annotations);
+};
+
+/** Deletes the names that a script declares for the whole of it (`delete_declared_names`). */
+const delete_script_names = (names: Map<string, unknown>, script: AST.Script): void => {
+	const patterns: Array<unknown> = script.content.body.flatMap((node) =>
+		get_declared_patterns(node.type === 'ExportNamedDeclaration' ? node.declaration : node)
+	);
+	collect_nested_vars(script.content.body, patterns);
+	delete_declared_names(names, patterns);
 };
 
 /** Deletes the names that the template declares (`delete_declared_names`). */
@@ -306,7 +324,8 @@ const collect_template_patterns = (node: unknown, patterns: Array<unknown>): voi
  * remove each import. An aliased import is under its alias. Namespace and type-only imports are
  * left out.
  *
- * A name that the template declares again, such as a snippet parameter, is left out for the whole
+ * An import of the module script is left out when the instance script declares its name again. A
+ * name that the template declares again, such as a snippet parameter, is left out for the whole
  * component, as in `build_static_bindings`.
  *
  * @param component_imports - import paths, matched exactly
@@ -316,8 +335,10 @@ export const resolve_component_names = (
 	component_imports: Array<string>
 ): Map<string, ResolvedComponentImport> => {
 	const names: Map<string, ResolvedComponentImport> = new Map();
+	const module_names: Map<string, ResolvedComponentImport> = new Map();
 	for (const script of [ast.instance, ast.module]) {
 		if (!script) continue;
+		const script_names = script === ast.module ? module_names : names;
 		for (const node of script.content.body) {
 			if (node.type !== 'ImportDeclaration') continue;
 			if (!component_imports.includes(node.source.value as string)) continue;
@@ -328,10 +349,12 @@ export const resolve_component_names = (
 				if (specifier.type === 'ImportNamespaceSpecifier') continue;
 				// Skip `import {type Foo}` specifiers
 				if ((specifier as any).importKind === 'type') continue;
-				names.set(specifier.local.name, { import_node: node, specifier });
+				script_names.set(specifier.local.name, { import_node: node, specifier });
 			}
 		}
 	}
+	if (ast.instance) delete_script_names(module_names, ast.instance);
+	for (const [name, resolved] of module_names) names.set(name, resolved);
 	delete_template_names(names, ast);
 	return names;
 };

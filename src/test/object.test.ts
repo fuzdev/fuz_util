@@ -56,6 +56,18 @@ describe('pick_by', () => {
 			{ a: 1, b: 2 }
 		);
 	});
+
+	test('a number key is a string', () => {
+		assert.deepStrictEqual(
+			pick_by({ 1: 'a', 2: 'b' }, (_v, k) => k === '1'),
+			{ 1: 'a' }
+		);
+		assert.deepStrictEqual(
+			// @ts-expect-error a string is never equal to a number
+			pick_by({ 1: 'a', 2: 'b' }, (_v, k) => k === 1),
+			{}
+		);
+	});
 });
 
 describe('omit_undefined', () => {

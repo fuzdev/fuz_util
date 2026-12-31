@@ -244,6 +244,23 @@ describe('values that are hard to print', () => {
 		}
 	});
 
+	const hard_to_print: Array<[label: string, thrown: unknown, expected: string]> = [
+		['an object', {}, 'Unknown error: [object Object]'],
+		['an object with no prototype', Object.create(null), 'Unknown error: [object Object]'],
+		['a symbol message', { message: Symbol('m') }, 'Error: Symbol(m)'],
+		['a message with no prototype', { message: Object.create(null) }, 'Error: [object Object]'],
+		['a number stack', { stack: 5, message: 'm' }, 'Error: m'],
+		['a symbol stack', { stack: Symbol('s'), message: 'm' }, 'Error: m'],
+		[
+			'a stack that is not a string, and no message',
+			{ stack: [] },
+			'Unknown error: [object Object]'
+		]
+	];
+	test.each(hard_to_print)('print_error gives text for %s', (_label, thrown, expected) => {
+		assert.strictEqual(print_error(thrown as Error), expected);
+	});
+
 	test('print_timings logs each timing', () => {
 		const log = new RecordingLogger();
 		const timings = new Timings();

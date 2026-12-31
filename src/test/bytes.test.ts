@@ -67,9 +67,19 @@ describe('to_bytes', () => {
 		});
 	});
 
-	test('throws on `null` and `undefined`', () => {
-		assert.throws(() => to_bytes(null as any), TypeError);
-		assert.throws(() => to_bytes(undefined as any), TypeError);
+	const invalid: Array<[label: string, data: unknown]> = [
+		['null', null],
+		['undefined', undefined],
+		['a number', 5],
+		['a boolean', true],
+		['an array', [1, 2]],
+		['an array-like', { length: 3 }],
+		['an object like a view', { buffer: new ArrayBuffer(2), byteOffset: 0, byteLength: 2 }],
+		['an object with the prototype of `Uint8Array`', Object.create(Uint8Array.prototype)],
+		['a `SharedArrayBuffer`', new SharedArrayBuffer(2)]
+	];
+	test.each(invalid)('throws on %s', (_label, data) => {
+		assert.throws(() => to_bytes(data as any), TypeError);
 	});
 
 	describe('other BufferSource types', () => {
@@ -100,6 +110,30 @@ describe('to_bytes', () => {
 			const result = to_bytes(array);
 			assert.instanceOf(result, Uint8Array);
 			assert.strictEqual(result.length, 4);
+		});
+
+		test.each(['new Uint8Array(buffer, 1, 2)', 'new DataView(buffer, 1, 2)'])(
+			'wraps a view from another realm over the same memory: %s',
+			(source) => {
+				const view: ArrayBufferView = runInNewContext(
+					`const {buffer} = new Uint8Array([1, 2, 3, 4]); ${source}`
+				);
+				assert.notInstanceOf(view, Uint8Array);
+				const result = to_bytes(view as BufferSource);
+				assert.instanceOf(result, Uint8Array);
+				assert.deepEqual(result, new Uint8Array([2, 3]));
+				assert.strictEqual(result.buffer, view.buffer);
+			}
+		);
+
+		test('views over a `SharedArrayBuffer`', () => {
+			const buffer = new SharedArrayBuffer(4);
+			const bytes = new Uint8Array(buffer);
+			bytes.set([1, 2, 3, 4]);
+			assert.strictEqual(to_bytes(bytes), bytes);
+			const result = to_bytes(new DataView(buffer, 1, 2) as unknown as BufferSource);
+			assert.deepEqual(Array.from(result), [2, 3]);
+			assert.strictEqual(result.buffer, buffer);
 		});
 	});
 });

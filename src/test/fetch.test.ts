@@ -774,3 +774,58 @@ test('`deserialize_cache` names the index of an entry whose key is invalid', () 
 	assert.ok(error instanceof SchemaError);
 	assert.deepEqual(error.issues[0]!.path, [1]);
 });
+
+test('`deserialize_cache` throws a `SyntaxError` on text that is not JSON', () => {
+	assert.throws(() => deserialize_cache(''), SyntaxError);
+});
+
+const invalid_caches: Array<[message: string, serialized: string]> = [
+	['expected array, received object', '{}'],
+	['expected array, received number', '5'],
+	['expected array, received null', 'null'],
+	['expected array, received string', '""'],
+	['0: expected array, received number', '[1]'],
+	['1: expected array, received null', JSON.stringify([[item.key, item], null])],
+	['0: expected array, received object', '[{"0": "a", "1": {}}]'],
+	['0: expected a [key, item] pair, received array', '[[]]'],
+	['0: expected a [key, item] pair, received array', '[["a"]]'],
+	['0: expected a [key, item] pair, received array', JSON.stringify([[item.key, item, 1]])]
+];
+test.each(invalid_caches)(
+	'`deserialize_cache` throws a `SchemaError` on JSON that is not an array of entries: %s',
+	(message, serialized) => {
+		let error;
+		try {
+			deserialize_cache(serialized);
+		} catch (err) {
+			error = err;
+		}
+		assert.ok(error instanceof SchemaError);
+		assert.strictEqual(error.message, message);
+	}
+);
+
+test('`deserialize_cache` gives the last value of a repeated key, at its first position', () => {
+	const cache = deserialize_cache(
+		JSON.stringify([
+			['a', { ...item, key: 'a', value: 1 }],
+			['b', { ...item, key: 'b' }],
+			['a', { ...item, key: 'a', value: 2 }]
+		])
+	);
+	assert.deepEqual([...cache.keys()], ['a', 'b']);
+	assert.strictEqual(cache.get('a')!.value, 2);
+});
+
+test('`deserialize_cache` names the index in the JSON of an entry after a repeated key', () => {
+	const serialized = JSON.stringify([
+		['a', { ...item, key: 'a' }],
+		['a', { ...item, key: 'a' }],
+		[1, item]
+	]);
+	assert.throws(() => deserialize_cache(serialized), '2: expected string, received number');
+});
+
+test('an empty cache survives `serialize_cache` and `deserialize_cache`', () => {
+	assert.strictEqual(deserialize_cache(serialize_cache(new Map())).size, 0);
+});
