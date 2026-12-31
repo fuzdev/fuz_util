@@ -680,7 +680,7 @@ export const benchmark_baseline_format = (result: BenchmarkBaselineComparisonRes
 			const diff_str = diff.map((d) => `${d.field} ${d.baseline} → ${d.current}`).join(', ');
 			lines.push(`  ${r.name}: ${diff_str}`);
 		}
-		lines.push('  (re-save baseline to surface any drift masked by methodology changes)');
+		lines.push('  (not compared: the budget changed; re-save the baseline to compare future runs)');
 		lines.push('');
 	}
 

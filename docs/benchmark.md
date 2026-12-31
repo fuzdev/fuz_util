@@ -168,7 +168,7 @@ interface BenchmarkConfig {
 	/** Cooldown between tasks (default: 100ms) */
 	cooldown_ms?: number;
 
-	/** Minimum iterations (default: 30) */
+	/** Minimum iterations (default: 30, or the task's maximum when that is lower) */
 	min_iterations?: number;
 
 	/** Maximum iterations (default: 100000) */
@@ -203,7 +203,8 @@ bench.add({name: 'task3', fn: () => fn3(), only: true});
 // task1 and task3 run; task2 is excluded
 ```
 
-`skip` wins over `only` — a task with both is skipped.
+`skip` wins over `only` — a task with both is skipped, and its `only` doesn't
+exclude the others.
 
 ### Per-Task Time-Budget Overrides
 
@@ -218,7 +219,10 @@ plenty.
 `BenchmarkTask` accepts the same four fields as per-task overrides. When set,
 they override the suite value for that task only; when omitted, the suite
 value applies. Validation runs at `add()` against effective values, so
-`task.min_iterations > suite.max_iterations` errors at the call site.
+`task.min_iterations > suite.max_iterations` errors at the call site. So does a
+suite `min_iterations` above 100,000, the default maximum, unless the suite or the
+task raises `max_iterations` or the task lowers `min_iterations`. A default minimum
+never errors: with `max_iterations: 10` and no `min_iterations` set, the minimum is 10.
 
 ```ts
 const bench = new Benchmark({
@@ -568,6 +572,7 @@ Compares each task to the fastest:
 
 - **baseline**: The fastest task
 - **2.5x**: 2.5 times slower than the baseline
+- **-**: The task or the baseline has no valid timings to compare
 
 Makes it easy to spot performance differences at a glance.
 

@@ -138,7 +138,7 @@ if (save_baseline) {
 	}
 	if (comparison.methodology_changed.length > 0) {
 		console.log(
-			'\n⚠️  Methodology changed on some tasks. Re-run with --save to update the baseline and surface any drift masked by the budget change.'
+			"\n⚠️  Methodology changed on some tasks, so they weren't compared. Re-run with --save to compare future runs."
 		);
 	}
 	// Tally noise warnings across the three Welch-eligible buckets — a

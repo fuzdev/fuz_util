@@ -1140,7 +1140,10 @@ describe('benchmark_baseline_format', () => {
 
 		assert.include(formatted, 'Methodology changed (1)');
 		assert.include(formatted, 'slugify: min_iterations 30 → 50');
-		assert.include(formatted, 're-save baseline');
+		assert.include(
+			formatted,
+			'\n  (not compared: the budget changed; re-save the baseline to compare future runs)\n'
+		);
 		assert.include(formatted, '1 methodology changed');
 		// Total counts methodology-changed as one of the four buckets.
 		assert.include(formatted, '(1 total)');

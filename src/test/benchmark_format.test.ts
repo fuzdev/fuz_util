@@ -43,6 +43,50 @@ const create_result = (name: string, ops_per_second: number): BenchmarkResult =>
 	}
 });
 
+// A result with the stats computed from its timings
+const create_measured_result = (name: string, timings_ns: Array<number>): BenchmarkResult => ({
+	...create_result(name, 1),
+	iterations: timings_ns.length,
+	timings_ns,
+	stats: new BenchmarkStats(timings_ns)
+});
+
+// The cells of the last column, without the header
+const parse_vs_cells = (output: string): Array<string> =>
+	output
+		.split('\n')
+		.filter((line) => /^[│|] (?!-)/.test(line))
+		.slice(1)
+		.map((line) => line.split(/[│|]/).at(-2)!.trim());
+
+describe.each([
+	['benchmark_format_table', benchmark_format_table],
+	['benchmark_format_markdown', benchmark_format_markdown]
+])('%s "vs" column', (_name, format) => {
+	const fast = create_measured_result('fast', [100, 100, 100]);
+	const slow = create_measured_result('slow', [200, 200, 200]);
+	const zeros = create_measured_result('zeros', [0, 0, 0]);
+	const empty = create_measured_result('empty', []);
+
+	const cases: Array<
+		[
+			label: string,
+			results: Array<BenchmarkResult>,
+			baseline: string | undefined,
+			expected: Array<string>
+		]
+	> = [
+		['every task timed', [fast, slow], undefined, ['baseline', '2.00x']],
+		['no task timed', [zeros, empty], undefined, ['-', '-']],
+		['one task not timed', [zeros, slow, fast], undefined, ['-', '2.00x', 'baseline']],
+		['a baseline not timed', [fast, zeros, empty], 'zeros', ['-', '-', '-']],
+		['a baseline timed', [fast, zeros, slow], 'slow', ['0.50x', '-', 'baseline']]
+	];
+	test.each(cases)('%s', (_label, results, baseline, expected) => {
+		assert.deepEqual(parse_vs_cells(format(results, baseline)), expected);
+	});
+});
+
 describe('benchmark_format_table', () => {
 	test('table columns align properly with emojis', () => {
 		const results = [create_result('fast task', 2_000_000), create_result('slow task', 50_000)];

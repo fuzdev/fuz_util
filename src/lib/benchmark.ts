@@ -37,6 +37,7 @@ import {
 	type BenchmarkFormatJsonOptions
 } from './benchmark_format.ts';
 import type {
+	BenchmarkBudget,
 	BenchmarkConfig,
 	BenchmarkTask,
 	BenchmarkResult,
@@ -56,6 +57,32 @@ const DEFAULT_COOLDOWN_MS = 100;
 const DEFAULT_MIN_ITERATIONS = 30;
 const DEFAULT_MAX_ITERATIONS = 100_000;
 
+/** A suite's config with its defaults, except `min_iterations`, whose default depends on the task. */
+type SuiteConfig = Required<
+	Omit<BenchmarkConfig, 'min_iterations' | 'on_iteration' | 'on_task_complete'>
+> &
+	Pick<BenchmarkConfig, 'min_iterations' | 'on_iteration' | 'on_task_complete'>;
+
+/**
+ * The budget a task runs with, its own values shadowing the suite's. The default minimum is
+ * lowered to the maximum, but one that the task or the suite sets is not.
+ */
+const resolve_budget = (
+	task: BenchmarkTask,
+	suite: SuiteConfig
+): Omit<BenchmarkBudget, 'async_resolved'> => {
+	const max_iterations = task.max_iterations ?? suite.max_iterations;
+	return {
+		duration_ms: task.duration_ms ?? suite.duration_ms,
+		warmup_iterations: task.warmup_iterations ?? suite.warmup_iterations,
+		min_iterations:
+			task.min_iterations ??
+			suite.min_iterations ??
+			Math.min(DEFAULT_MIN_ITERATIONS, max_iterations),
+		max_iterations
+	};
+};
+
 /** Range checks here and in `validate_task` are written `!(x > 0)` so that NaN fails them. */
 const validate_config = (config: BenchmarkConfig): void => {
 	if (config.duration_ms !== undefined && !(config.duration_ms > 0)) {
@@ -73,24 +100,26 @@ const validate_config = (config: BenchmarkConfig): void => {
 	if (config.max_iterations !== undefined && !(config.max_iterations >= 1)) {
 		throw new Error(`max_iterations must be at least 1, got ${config.max_iterations}`);
 	}
-	// The default minimum isn't checked, so a suite can set only `max_iterations: 10`.
-	const max_iterations = config.max_iterations ?? DEFAULT_MAX_ITERATIONS;
-	if (config.min_iterations !== undefined && config.min_iterations > max_iterations) {
+	// A minimum above the default maximum isn't refused here, since each task can raise the
+	// maximum. `validate_task` checks it.
+	if (
+		config.min_iterations !== undefined &&
+		config.max_iterations !== undefined &&
+		config.min_iterations > config.max_iterations
+	) {
 		throw new Error(
-			`min_iterations (${config.min_iterations}) cannot exceed max_iterations (${max_iterations})`
+			`min_iterations (${config.min_iterations}) cannot exceed max_iterations (${
+				config.max_iterations
+			})`
 		);
 	}
 };
 
 /**
- * Checks a task's overrides. When it sets either iteration limit, the two are compared with
- * the suite's value standing in for the other, so raising `min_iterations` past the suite's
- * `max_iterations` throws.
+ * Checks a task's overrides, and that the minimum it runs with isn't above the maximum,
+ * wherever each comes from (`resolve_budget`).
  */
-const validate_task = (
-	task: BenchmarkTask,
-	suite: { min_iterations: number; max_iterations: number }
-): void => {
+const validate_task = (task: BenchmarkTask, suite: SuiteConfig): void => {
 	if (task.duration_ms !== undefined && !(task.duration_ms > 0)) {
 		throw new Error(`task "${task.name}" duration_ms must be positive, got ${task.duration_ms}`);
 	}
@@ -109,16 +138,13 @@ const validate_task = (
 			`task "${task.name}" max_iterations must be at least 1, got ${task.max_iterations}`
 		);
 	}
-	if (task.min_iterations !== undefined || task.max_iterations !== undefined) {
-		const effective_min = task.min_iterations ?? suite.min_iterations;
-		const effective_max = task.max_iterations ?? suite.max_iterations;
-		if (effective_min > effective_max) {
-			throw new Error(
-				`task "${task.name}" effective min_iterations (${
-					effective_min
-				}) cannot exceed effective max_iterations (${effective_max})`
-			);
-		}
+	const { min_iterations, max_iterations } = resolve_budget(task, suite);
+	if (min_iterations > max_iterations) {
+		throw new Error(
+			`task "${task.name}" effective min_iterations (${
+				min_iterations
+			}) cannot exceed effective max_iterations (${max_iterations})`
+		);
 	}
 };
 
@@ -167,14 +193,13 @@ export const benchmark_warmup = async (
 
 /** A suite of tasks to measure one after another, and the results of its last run. */
 export class Benchmark {
-	readonly #config: Required<Omit<BenchmarkConfig, 'on_iteration' | 'on_task_complete'>> &
-		Pick<BenchmarkConfig, 'on_iteration' | 'on_task_complete'>;
+	readonly #config: SuiteConfig;
 	readonly #tasks: Array<BenchmarkTask> = [];
 	#results: Array<BenchmarkResult> = [];
 
 	/**
-	 * @throws Error if a value in `config` is out of range, or it sets `min_iterations` above
-	 * `max_iterations`, 100,000 by default
+	 * @throws Error if a value in `config` is out of range, or it sets both iteration limits
+	 * and `min_iterations` is above `max_iterations`
 	 */
 	constructor(config: BenchmarkConfig = {}) {
 		validate_config(config);
@@ -182,7 +207,7 @@ export class Benchmark {
 			duration_ms: config.duration_ms ?? DEFAULT_DURATION_MS,
 			warmup_iterations: config.warmup_iterations ?? DEFAULT_WARMUP_ITERATIONS,
 			cooldown_ms: config.cooldown_ms ?? DEFAULT_COOLDOWN_MS,
-			min_iterations: config.min_iterations ?? DEFAULT_MIN_ITERATIONS,
+			min_iterations: config.min_iterations,
 			max_iterations: config.max_iterations ?? DEFAULT_MAX_ITERATIONS,
 			timer: config.timer ?? timer_default,
 			on_iteration: config.on_iteration,
@@ -193,10 +218,8 @@ export class Benchmark {
 	/**
 	 * Adds a task, as a name and a function or as a `BenchmarkTask` with more options.
 	 *
-	 * A task's `max_iterations` can't be below the suite's `min_iterations`, 30 by default,
-	 * unless the task lowers `min_iterations` too.
-	 *
-	 * @throws Error if the suite has a task with this name, or an option is out of range
+	 * @throws Error if the suite has a task with this name, an option is out of range, or
+	 * `min_iterations` is above `max_iterations`, each being the task's own or else the suite's
 	 *
 	 * @example
 	 * ```ts
@@ -261,7 +284,7 @@ export class Benchmark {
 		this.#results = [];
 
 		// Determine which tasks to run
-		const has_only = this.#tasks.some((t) => t.only);
+		const has_only = this.#tasks.some((t) => t.only && !t.skip);
 		const tasks_to_run = this.#tasks.filter((t) => {
 			if (t.skip) return false;
 			if (has_only) return t.only;
@@ -286,12 +309,8 @@ export class Benchmark {
 	}
 
 	async #run_task(task: BenchmarkTask): Promise<BenchmarkResult> {
-		// Per-task overrides shadow the suite config. The minimum can exceed the maximum,
-		// as when a suite sets only `max_iterations: 10`. The loops below stop at the maximum.
-		const duration_ms = task.duration_ms ?? this.#config.duration_ms;
-		const warmup_iterations = task.warmup_iterations ?? this.#config.warmup_iterations;
-		const min_iterations = task.min_iterations ?? this.#config.min_iterations;
-		const max_iterations = task.max_iterations ?? this.#config.max_iterations;
+		const budget = resolve_budget(task, this.#config);
+		const { duration_ms, warmup_iterations, min_iterations, max_iterations } = budget;
 
 		// Locals to avoid per-iteration property lookups in the un-optimized path.
 		// `timer` and `on_iteration` come from the readonly `#config`, so they're
@@ -389,13 +408,7 @@ export class Benchmark {
 			iterations: timing_count,
 			total_time_ms,
 			timings_ns: trimmed_timings,
-			budget: {
-				duration_ms,
-				warmup_iterations,
-				min_iterations,
-				max_iterations,
-				async_resolved
-			}
+			budget: { ...budget, async_resolved }
 		};
 	}
 
@@ -478,7 +491,8 @@ export class Benchmark {
 
 	/**
 	 * The fastest and slowest tasks and the ratio between them, as three lines of text. With
-	 * a single result it's the first line alone, and with none it's `No results`.
+	 * a single result it's the first line alone, and with none it's `No results`. The ratio is
+	 * left out when the slowest task has no valid timings, which counts as 0 ops/sec.
 	 *
 	 * @example
 	 * ```ts
@@ -499,8 +513,6 @@ export class Benchmark {
 			a.stats.ops_per_second < b.stats.ops_per_second ? a : b
 		);
 
-		const ratio = fastest.stats.ops_per_second / slowest.stats.ops_per_second;
-
 		// Detect best unit for consistent display
 		const mean_times = this.#results.map((r) => r.stats.mean_ns);
 		const unit = time_unit_detect_best(mean_times);
@@ -518,7 +530,10 @@ export class Benchmark {
 					slowest.stats.ops_per_second
 				)} ops/sec, ${time_format(slowest.stats.mean_ns, unit)} per op)`
 			);
-			lines.push(`Speed difference: ${ratio.toFixed(2)}x`);
+			if (slowest.stats.ops_per_second > 0) {
+				const ratio = fastest.stats.ops_per_second / slowest.stats.ops_per_second;
+				lines.push(`Speed difference: ${ratio.toFixed(2)}x`);
+			}
 		}
 
 		return lines.join('\n');

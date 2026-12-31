@@ -31,12 +31,12 @@ export interface BenchmarkConfig {
 	cooldown_ms?: number;
 
 	/**
-	 * The fewest iterations to measure, however far past `duration_ms` that goes.
-	 * `max_iterations` and an abort from `on_iteration` still stop a task sooner.
+	 * The fewest iterations to measure, however far past `duration_ms` that goes. An abort
+	 * from `on_iteration` still stops a task sooner.
 	 *
 	 * With fewer samples, comparisons tend to miss more real differences. With a single
 	 * sample no difference is significant.
-	 * @default 30
+	 * @default 30, or the task's `max_iterations` when that is lower
 	 */
 	min_iterations?: number;
 
@@ -106,7 +106,7 @@ export interface BenchmarkTask {
 	/** Leaves this task out of the run, even when it's marked `only`. */
 	skip?: boolean;
 
-	/** When any task sets this, tasks without it don't run. */
+	/** When any task that isn't skipped sets this, tasks without it don't run. */
 	only?: boolean;
 
 	/**

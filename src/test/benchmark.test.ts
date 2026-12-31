@@ -917,6 +917,48 @@ describe('Benchmark', () => {
 				'task "bad" effective min_iterations (100) cannot exceed effective max_iterations (50)'
 			);
 		});
+
+		test('a suite min that equals the default is not lowered to a task max', () => {
+			const bench = new Benchmark({ min_iterations: 30 });
+			assert.throws(
+				() => bench.add({ name: 'bad', fn: () => {}, max_iterations: 10 }),
+				'task "bad" effective min_iterations (30) cannot exceed effective max_iterations (10)'
+			);
+		});
+
+		const default_min_cases: Array<
+			[
+				label: string,
+				suite_max: number | undefined,
+				task_max: number | undefined,
+				expected: { min_iterations: number; max_iterations: number }
+			]
+		> = [
+			['no max set', undefined, undefined, { min_iterations: 30, max_iterations: 100_000 }],
+			['suite max below 30', 10, undefined, { min_iterations: 10, max_iterations: 10 }],
+			['task max below 30', undefined, 10, { min_iterations: 10, max_iterations: 10 }],
+			['task max below suite max', 20, 10, { min_iterations: 10, max_iterations: 10 }],
+			['task max raised past 30', 10, 50, { min_iterations: 30, max_iterations: 50 }]
+		];
+		test.each(default_min_cases)(
+			'default min_iterations with %s',
+			async (_label, suite_max, task_max, expected) => {
+				const bench = new Benchmark({
+					duration_ms: 0.001,
+					warmup_iterations: 1,
+					max_iterations: suite_max
+				});
+				bench.add({ name: 'task', fn: () => {}, max_iterations: task_max });
+
+				const [result] = await bench.run();
+
+				assert.isDefined(result);
+				const { min_iterations, max_iterations } = result.budget;
+				assert.deepEqual({ min_iterations, max_iterations }, expected);
+				assert.isAtLeast(result.iterations, min_iterations);
+				assert.isAtMost(result.iterations, max_iterations);
+			}
+		);
 	});
 
 	describe('configuration validation', () => {
@@ -968,14 +1010,29 @@ describe('Benchmark', () => {
 			);
 		});
 
-		test('throws on min above the default max iterations', () => {
-			assert.throws(
-				() => new Benchmark({ min_iterations: 200_000 }),
-				'min_iterations (200000) cannot exceed max_iterations (100000)'
+		test('a min above the default max iterations is checked for each task', () => {
+			const bench = new Benchmark({ min_iterations: 200_000 });
+			const message =
+				'task "bad" effective min_iterations (200000) cannot exceed effective max_iterations (100000)';
+			assert.throws(() => bench.add('bad', () => {}), message);
+			assert.throws(() => bench.add({ name: 'bad', fn: () => {}, duration_ms: 1 }), message);
+			assert.doesNotThrow(() =>
+				bench.add({ name: 'raises max', fn: () => {}, max_iterations: 200_000 })
 			);
-			assert.doesNotThrow(() => new Benchmark({ min_iterations: 100_000 }));
-			assert.doesNotThrow(
-				() => new Benchmark({ min_iterations: 200_000, max_iterations: 200_000 })
+			assert.doesNotThrow(() =>
+				bench.add({ name: 'lowers min', fn: () => {}, min_iterations: 100_000 })
+			);
+		});
+
+		test('allows min up to the max iterations in effect', () => {
+			assert.doesNotThrow(() =>
+				new Benchmark({ min_iterations: 100_000 }).add('default max', () => {})
+			);
+			assert.doesNotThrow(() =>
+				new Benchmark({ min_iterations: 200_000, max_iterations: 200_000 }).add(
+					'raised max',
+					() => {}
+				)
 			);
 		});
 
@@ -1163,6 +1220,39 @@ describe('Benchmark', () => {
 			// With single task, fastest and slowest are the same
 			assert.include(summary, 'Fastest:');
 			assert.include(summary, 'only task');
+		});
+
+		const summary_cases: Array<[label: string, names: Array<string>, expected: Array<string>]> = [
+			['no task timed', ['stuck a', 'stuck b'], ['Fastest: stuck b', 'Slowest: stuck b']],
+			['one task not timed', ['timed', 'stuck a'], ['Fastest: timed', 'Slowest: stuck a']],
+			[
+				'every task timed',
+				['timed', 'timed slower'],
+				['Fastest: timed', 'Slowest: timed slower', 'Speed difference: 2.00x']
+			]
+		];
+		test.each(summary_cases)('summary() with %s', async (_label, names, expected) => {
+			// a clock that only the timed tasks move, so the others measure 0
+			let now_ns = 0;
+			const steps_ns: Record<string, number> = { timed: 100, 'timed slower': 200 };
+			const bench = new Benchmark({
+				cooldown_ms: 0,
+				max_iterations: 3,
+				timer: { now: () => now_ns }
+			});
+			for (const name of names) {
+				bench.add(name, () => {
+					now_ns += steps_ns[name] ?? 0;
+				});
+			}
+
+			await bench.run();
+
+			const lines = bench.summary().split('\n');
+			assert.deepEqual(
+				lines.map((line) => line.replace(/ \(.*\)$/, '')),
+				expected
+			);
 		});
 	});
 
@@ -1393,6 +1483,23 @@ describe('Benchmark', () => {
 			assert.lengthOf(results, 1);
 			assert.isDefined(results[0]);
 			assert.strictEqual(results[0].name, 'task2');
+		});
+
+		test('only on a skipped task does not exclude the others', async () => {
+			const bench = new Benchmark({
+				duration_ms: 1,
+				min_iterations: 3
+			});
+
+			bench.add({ name: 'task1', fn: () => 1 + 1, only: true, skip: true });
+			bench.add('task2', () => 2 + 2);
+
+			const results = await bench.run();
+
+			assert.deepEqual(
+				results.map((r) => r.name),
+				['task2']
+			);
 		});
 
 		test('reset() clears results but keeps tasks', async () => {

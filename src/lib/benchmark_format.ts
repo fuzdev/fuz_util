@@ -4,12 +4,27 @@ import { string_display_width, pad_width } from './string.ts';
 import { format_number } from './maths.ts';
 
 /**
+ * A cell of the "vs" column, from two `BenchmarkStats.ops_per_second`. That is 0 for a task
+ * with no valid timings, which leaves no ratio to show.
+ */
+const format_vs_cell = (ops_per_second: number, baseline_ops: number): string => {
+	const has_ratio =
+		ops_per_second > 0 &&
+		baseline_ops > 0 &&
+		Number.isFinite(ops_per_second) &&
+		Number.isFinite(baseline_ops);
+	if (!has_ratio) return '-';
+	const ratio = baseline_ops / ops_per_second;
+	return ratio === 1.0 ? 'baseline' : `${ratio.toFixed(2)}x`;
+};
+
+/**
  * Formats results as a text table drawn with box characters, one row per result in the order
  * given. All the times are in one unit, chosen to suit the results. With no results it's
  * `(no results)`.
  *
  * The last column is how many times slower each task is than `baseline`, by mean time. A
- * number below 1 means it's faster.
+ * number below 1 means it's faster, and `-` that the task or `baseline` has no valid timings.
  *
  * @param baseline - the name of the task to compare against, by default the fastest
  * @throws Error if there are results but none is named `baseline`
@@ -83,8 +98,7 @@ export const benchmark_format_table = (
 		const max = time_format(r.stats.max_ns, unit, 2).replace(unit_str, '').trim();
 
 		// Calculate relative performance
-		const ratio = baseline_ops / r.stats.ops_per_second;
-		const vs_baseline = ratio === 1.0 ? 'baseline' : `${ratio.toFixed(2)}x`;
+		const vs_baseline = format_vs_cell(r.stats.ops_per_second, baseline_ops);
 
 		rows.push([r.name, ops_sec, p50, p75, p90, p95, p99, min, max, vs_baseline]);
 	});
@@ -197,8 +211,7 @@ export const benchmark_format_markdown = (
 		const max = time_format(r.stats.max_ns, unit, 2).replace(unit_str, '').trim();
 
 		// Calculate relative performance
-		const ratio = baseline_ops / r.stats.ops_per_second;
-		const vs_baseline = ratio === 1.0 ? 'baseline' : `${ratio.toFixed(2)}x`;
+		const vs_baseline = format_vs_cell(r.stats.ops_per_second, baseline_ops);
 
 		rows.push([
 			escape_markdown_cell(r.name),
