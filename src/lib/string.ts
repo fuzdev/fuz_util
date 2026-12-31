@@ -111,9 +111,10 @@ const WIDE_PATTERN =
  * Estimates how many columns a string takes in a terminal. The sequences that `strip_ansi`
  * removes take 0, as do newlines and other control characters, and a tab takes 4.
  *
- * Wide characters take 2, such as CJK ideographs, kana, hangul, fullwidth forms, and the
- * symbols shown as emoji by default. So does any grapheme of more than one UTF-16 code unit,
- * which is too wide for some, such as a letter with a combining accent. Everything else takes 1.
+ * Wide characters take 2, such as CJK ideographs, hangul syllables, compatibility jamo,
+ * fullwidth forms, kana that isn't halfwidth, and the symbols shown as emoji by default. So does
+ * any grapheme of more than one UTF-16 code unit, which is too wide for some, such as a letter
+ * with a combining accent. Everything else takes 1.
  */
 export const string_display_width = (str: string): number => {
 	const clean = strip_ansi(str);

@@ -36,7 +36,7 @@ console.log(bench.table());
 ### In This Repository
 
 ```bash
-# Run the full suite (compares against ./src/benchmarks/baseline.json)
+# Run the full suite (compares against src/benchmarks/baseline.json, once one is saved)
 npm run benchmark
 npm run benchmark:save           # update the baseline after intentional changes
 npm run benchmark:clean          # delete the local baseline (only benchmark:save writes a new one)
@@ -46,11 +46,13 @@ npm run benchmark:slugify
 npm run benchmark:deep_equal
 npm run benchmark:deep_equal_comparison
 npm run benchmark:random
+npm run benchmark:random_quality # statistical tests of the generators' output, no timings
 ```
 
-On gro's binary the suite is run by path with the grants it reads: it starts `git`,
-and saving the baseline writes `src/benchmarks` and reads git's environment. The Node gro accepts the same flags
-and notes that they confine nothing.
+On gro's binary, run the suite by path with the grants it needs. Every run needs
+`--allow-run=git`, since the script imports gro's spawn module. Only saving starts `git`,
+passes it git's environment variables, and writes `src/benchmarks`. The Node gro accepts
+the same flags and notes that they confine nothing.
 
 ```bash
 gro run --allow-run=git src/benchmarks/run.ts
@@ -60,11 +62,11 @@ gro run --allow-run=git --allow-write=src/benchmarks '--allow-run-env=GIT_*,XDG_
 ### In Your Project
 
 ```bash
-# Using gro task runner
-gro run src/benchmarks/my_benchmark.ts
+# Using gro
+gro run src/benchmarks/my.benchmark.ts
 
 # Using Node.js directly (with GC control)
-node --expose-gc dist/benchmarks/my_benchmark.js
+node --expose-gc src/benchmarks/my.benchmark.ts
 ```
 
 Benchmark files use the `.benchmark.ts` naming convention.
@@ -247,7 +249,10 @@ Only `duration_ms`, `warmup_iterations`, `min_iterations`, and `max_iterations`
 are overridable. The `timer`, `cooldown_ms`, and callback fields stay
 suite-level so cross-task comparisons remain meaningful.
 
-**Fairness caveats** worth knowing before you reach for these:
+### Caveats
+
+The first items are about per-task overrides, and the rest about comparing with a
+baseline and about the statistics:
 
 1. **To give a slow task more samples, raise `min_iterations`.** It sets a
    floor on iterations, where `duration_ms` only sets a time.
@@ -825,14 +830,17 @@ bench.add('parse', () => parse(input));
 bench.add('format', () => format(data));
 await bench.run();
 
-// Save current results as the baseline
-const baseline = benchmark_baseline_create(bench.results(), {
-	git_commit: null, // or the host's commit and branch
-	git_branch: null,
-	runtime_version: process.version,
-});
-await mkdir(DIR, {recursive: true});
-await writeFile(FILE, benchmark_baseline_serialize(baseline));
+// Save current results as the baseline, only with `--save`: a run that always saved
+// would compare its results with themselves
+if (process.argv.includes('--save')) {
+	const baseline = benchmark_baseline_create(bench.results(), {
+		git_commit: null, // or the host's commit and branch
+		git_branch: null,
+		runtime_version: process.version,
+	});
+	await mkdir(DIR, {recursive: true});
+	await writeFile(FILE, benchmark_baseline_serialize(baseline));
+}
 
 // Read the saved baseline, treating a missing or unusable file as none
 const stored = await readFile(FILE, 'utf-8').catch(() => null);
@@ -860,12 +868,12 @@ console.log(benchmark_baseline_format_json(comparison, {pretty: true}));
 - Validates with `@fuzdev/fuz_schema` schemas, and `benchmark_baseline_parse` says why text holds no usable baseline (`invalid` or `version_mismatch`); replacing the file is up to the caller
 - Categorizes results: regressions, improvements, unchanged, methodology_changed, new, removed
 - Welch's t-test for statistical significance (sample-corrected std_dev), not raw ratios
-- Per-row `noise_warning` when cv or outlier ratio is high enough to undermine the significance call (see Caveats §5)
-- Methodology drift detection when per-task budget changes between baseline and current (see Caveats §4)
+- Per-row `noise_warning` when cv or outlier ratio is high enough to undermine the significance call (see [Caveats](#caveats) §5)
+- Methodology drift detection when per-task budget changes between baseline and current (see [Caveats](#caveats) §4)
 - Configurable regression threshold to reduce noise
 - Staleness warnings for old baselines
 - Runtime version mismatch surfaced in the comparison header
-- Optional `metadata` passthrough for run-level context (corpus identity, versions, hardware notes — see Caveats §7)
+- Optional `metadata` passthrough for run-level context (corpus identity, versions, hardware notes — see [Caveats](#caveats) §7)
 - Regressions sorted by `percent_difference` (most severe first); methodology_changed sorted by name
 - JSON output format for CI integration
 
@@ -933,9 +941,9 @@ bench.add('sync', () => compute(data));
 ```
 
 **Conditional async** (a function that sometimes returns a Promise and sometimes
-doesn't) requires the explicit `async: true` hint — otherwise, if the first call
-happens to return synchronously, the sync code path is locked in and any later
-Promise returns will leak as unhandled rejections:
+doesn't) requires the explicit `async: true` hint. Otherwise, when the first call
+returns synchronously, no later Promise is awaited: the timings miss the asynchronous
+work, and a rejection goes unhandled:
 
 ```ts
 bench.add({

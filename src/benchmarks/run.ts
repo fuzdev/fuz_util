@@ -2,8 +2,10 @@
  * Unified benchmark runner with baseline comparison.
  *
  * Usage:
- *   gro run src/benchmarks/run.ts          # run and compare against baseline
- *   gro run src/benchmarks/run.ts --save   # run and save as new baseline
+ *   npm run benchmark        # run and compare against baseline
+ *   npm run benchmark:save   # run and save as new baseline
+ *
+ * `docs/benchmark.md` has the grants it needs on gro's binary.
  */
 
 /* eslint-disable no-console */

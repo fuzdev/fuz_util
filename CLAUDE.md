@@ -3,9 +3,8 @@
 > TypeScript utility library - foundational utilities with no UI dependencies
 
 fuz_util (`@fuzdev/fuz_util`) provides core TypeScript utilities used across the
-`@fuzdev` ecosystem. It has no UI framework dependencies (no Svelte) and focuses
-on pure TypeScript helpers. It is published before 1.0, and minor releases carry
-breaking changes.
+`@fuzdev` ecosystem, and needs no UI framework at runtime. It is published before
+1.0, and minor releases carry breaking changes.
 
 Conventions and standing rules: the
 [fuz-stack skill](https://docs.fuz.dev/skills/fuz-stack).
@@ -38,8 +37,9 @@ Where to look:
 - UI components (use fuz_ui)
 - Svelte-specific UI code (use fuz_ui; preprocessor helpers are here)
 - Build tooling (use gro)
-- Host modules: the filesystem, spawning, the network, watching, env, and args
-  (use gro's, at `@fuzdev/gro/*`)
+- Host modules: the filesystem, spawning, the network, watching, env, and the
+  process's argv (use gro's, at `@fuzdev/gro/*`); parsing an argv is here, in
+  `args.ts`
 - CSS utilities (use fuz_css)
 - Source/declaration analysis types and schemas (use `svelte-docinfo`)
 - Runtime/DOM-bound UI helpers (e.g. SvelteKit `$app/state` URL helpers live in
@@ -61,9 +61,9 @@ Where to look:
 - **No `dependencies`.** `esm-env` and `@fuzdev/fuz_schema` are required peers.
   The other peers are optional, so an import of one stays in the modules that
   have it: `@fuzdev/blake3-wasm` in `hash_blake3.ts` and `fact_hash.ts`, and
-  `vitest` in `testing.ts`. From `svelte-docinfo`, import types only.
-- **No runtime Svelte dependency** (`svelte_preprocess_helpers.ts` uses
-  type-only imports).
+  `vitest` in `testing.ts`. Import only types from `svelte` and `@types/estree`,
+  in `svelte_preprocess_helpers.ts`, and from `svelte-docinfo`, in
+  `library_json.ts`. Nothing in `src/lib` may need Svelte at runtime.
 
 ## Which module
 
@@ -117,7 +117,7 @@ Where the file names don't settle it:
   derives URLs and names.
 - **Paths**: `path.ts`, whose lexical `posix_*` functions read paths as
   `node:path`'s `posix` does without importing it, so they load on any runtime
-  and in the browser.
+  and in the browser. `slugify`, which makes a URL slug from text, is here too.
 - **CLI arguments**: `args.ts`, `argv_parse` and then `args_parse` with a
   `@fuzdev/fuz_schema` object schema.
 - **Terminal styles**: `print.ts`, whose `st` is plain until

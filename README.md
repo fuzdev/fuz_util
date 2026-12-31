@@ -18,8 +18,8 @@ design:
   `args.ts`, and `benchmark_baseline.ts`, and brand `FactHash`
 - mix of JS module environments - browser-only and universal
 - mostly small pure functions
-- all TypeScript, for styles and Svelte and SvelteKit
-  see <a href="https://github.com/fuzdev/fuz_ui">@fuzdev/fuz_ui</a>
+- all TypeScript, for styles see [@fuzdev/fuz_css](https://github.com/fuzdev/fuz_css),
+  and for Svelte and SvelteKit see [@fuzdev/fuz_ui](https://github.com/fuzdev/fuz_ui)
 - complements the modern web platform, drops legacy quickly
 - kinda minimal in many ways but also not, treeshakes well
 - includes a benchmarking library with rich statistical analysis
