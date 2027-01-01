@@ -42,7 +42,7 @@
     "#routes/*": "./src/routes/*"
   },
   "engines": {
-    "node": ">=24.14"
+    "node": ">=26.15"
   },
   "keywords": [
     "js",
@@ -54,7 +54,7 @@
     "@fuzdev/blake3-wasm": "^0.2.0",
     "@fuzdev/fuz_schema": ">=0.8.0",
     "@types/estree": "^1",
-    "@types/node": "^24",
+    "@types/node": "^26",
     "esm-env": "^1.2.2",
     "svelte": "^5.63.0",
     "svelte-docinfo": ">=0.24.0",
@@ -96,7 +96,7 @@
     "@sveltejs/package": "^3.0.3",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@types/estree": "^1.0.8",
-    "@types/node": "^24.12.4",
+    "@types/node": "^26.6.12",
     "@webref/css": "^8.2.0",
     "dequal": "^2.0.3",
     "eslint": "^9.39.1",
